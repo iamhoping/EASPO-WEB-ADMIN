@@ -11,3 +11,14 @@ export function formatTime12Hour(value) {
   const displayHour = hour % 12 || 12
   return `${displayHour}:${String(minute).padStart(2, '0')} ${period}`
 }
+
+export function formatScheduleTime(value) {
+  return formatTime12Hour(value)
+    .replace(/:00 (?=(?:AM|PM)$)/i, '')
+    .replace(/\s*(AM|PM)$/i, '$1')
+    .toLocaleLowerCase()
+}
+
+export function formatScheduleTimeRange(start, end) {
+  return `${formatScheduleTime(start)} - ${formatScheduleTime(end)}`
+}

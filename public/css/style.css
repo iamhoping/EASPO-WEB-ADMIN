@@ -1746,6 +1746,7 @@ tbody tr:last-child td { border-bottom: none; }
 .student-profile-field { display: grid; gap: 3px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 9px; }
 .student-profile-field span { color: var(--text3); font-size: .7rem; }
 .student-profile-field strong { overflow-wrap: anywhere; color: var(--text); font-size: .82rem; font-weight: 600; }
+.student-profile-schedule-section { display: block; margin-top: 3px; color: var(--text3); font-size: .72rem; }
 .student-profile-empty, .student-profile-notice { margin: 0; color: var(--text3); font-size: .8rem; }
 .student-profile-notice { color: var(--yellow); }
 .student-profile-section .table-wrap { max-width: 100%; }

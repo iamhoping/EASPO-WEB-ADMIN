@@ -8,7 +8,8 @@ const PER_PAGE = 10
 const LINKED_TABLES = [
   { table: 'schedules', label: 'schedules' },
   { table: 'grades', label: 'grade records' },
-  { table: 'attendance', label: 'attendance records' }
+  { table: 'attendance', label: 'attendance records' },
+  { table: 'student_back_subject_enrollments', label: 'back-subject enrollments' }
 ]
 
 let subjects = []

@@ -4,8 +4,13 @@ import { formatUserName } from '../utils/name-format.js'
 
 let activeSubject = null
 let activeSectionId = ''
+let canManageBackSubjects = true
 let assignedStudents = []
 let sectionNames = new Map()
+let eligibleSections = []
+let candidateStudents = []
+let selectedCandidateId = ''
+let candidatePage = 1
 let refreshTimer = null
 let requestId = 0
 let realtimeChannel = null
@@ -54,6 +59,7 @@ function ensureModal() {
             <span>Section</span>
             <select id="subjectStudentsSection" class="filter-select"><option value="">All Sections</option></select>
           </label>
+          <button class="btn btn-primary" type="button" id="addSubjectStudent">Add Student</button>
           <button class="btn btn-secondary" type="button" id="exportSubjectStudents">Export CSV</button>
           <button class="btn btn-secondary" type="button" id="printSubjectStudents">Print Student List</button>
         </div>
@@ -61,7 +67,7 @@ function ensureModal() {
         <div id="subjectStudentsError" class="subject-students-error hidden" role="alert"></div>
         <div class="table-wrap subject-students-table-wrap">
           <table class="data-table">
-            <thead><tr><th>LRN Number</th><th>Student Name</th><th>Grade Level</th><th>Section</th><th>Gender</th></tr></thead>
+            <thead><tr><th>LRN Number</th><th>Student Name</th><th>Grade Level</th><th>Assigned Section</th><th>Enrollment</th><th>Gender</th></tr></thead>
             <tbody id="subjectStudentsTableBody"></tbody>
           </table>
         </div>
@@ -82,8 +88,67 @@ function ensureModal() {
   byId('subjectStudentsSearch').addEventListener('input', renderStudents)
   byId('subjectStudentsGrade').addEventListener('change', renderStudents)
   byId('subjectStudentsSection').addEventListener('change', renderStudents)
+  byId('addSubjectStudent').addEventListener('click', openAddStudentModal)
   byId('exportSubjectStudents').addEventListener('click', exportSubjectStudents)
   byId('printSubjectStudents').addEventListener('click', printSubjectStudents)
+  ensureAddStudentModal()
+}
+
+function ensureAddStudentModal() {
+  if (byId('addBackSubjectStudentModal')) return
+  const modal = document.createElement('div')
+  modal.id = 'addBackSubjectStudentModal'
+  modal.className = 'modal-overlay hidden'
+  modal.setAttribute('role', 'dialog')
+  modal.setAttribute('aria-modal', 'true')
+  modal.setAttribute('aria-labelledby', 'addBackSubjectStudentTitle')
+  modal.innerHTML = `
+    <div class="modal-box x-wide subject-students-modal">
+      <div class="modal-head">
+        <h2 id="addBackSubjectStudentTitle">Add Student</h2>
+        <button class="modal-close" type="button" data-close-add-back-student aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body subject-students-body">
+        <p id="addBackSubjectStudentInfo" class="subject-students-count"></p>
+        <label class="subject-students-search">
+          <span>Search by student name or LRN</span>
+          <input id="addBackSubjectStudentSearch" class="filter-select" type="search" placeholder="Enter a name or LRN">
+        </label>
+        <p id="addBackSubjectStudentStatus" class="subject-students-count" role="status" aria-live="polite"></p>
+        <div class="table-wrap subject-students-table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Select</th><th>LRN Number</th><th>Student Name</th><th>Current Grade</th><th>Current Section</th></tr></thead>
+            <tbody id="addBackSubjectStudentRows"></tbody>
+          </table>
+        </div>
+        <div class="subject-students-assign">
+          <label for="addBackSubjectSection">Section for this back subject</label>
+          <select id="addBackSubjectSection" class="filter-select"></select>
+        </div>
+        <p id="addBackSubjectStudentError" class="subject-students-error hidden" role="alert"></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-secondary" type="button" data-close-add-back-student>Cancel</button>
+        <button class="btn btn-primary" type="button" id="saveBackSubjectStudent">Add to Subject</button>
+      </div>
+    </div>`
+  document.body.appendChild(modal)
+  modal.querySelectorAll('[data-close-add-back-student]').forEach(button => {
+    button.addEventListener('click', closeAddStudentModal)
+  })
+  modal.addEventListener('click', event => {
+    if (event.target === modal) closeAddStudentModal()
+  })
+  byId('addBackSubjectStudentSearch').addEventListener('input', () => {
+    candidatePage = 1
+    renderCandidateStudents()
+  })
+  byId('addBackSubjectStudentRows').addEventListener('change', event => {
+    if (event.target.matches('[name="backSubjectStudent"]')) {
+      selectedCandidateId = event.target.value
+    }
+  })
+  byId('saveBackSubjectStudent').addEventListener('click', saveBackSubjectStudent)
 }
 
 function injectStyles() {
@@ -97,9 +162,15 @@ function injectStyles() {
     .subject-students-info > div{padding:10px 12px;border:1px solid var(--border);border-radius:9px}
     .subject-students-info span,.subject-students-toolbar label span{display:block;color:var(--text3);font-size:.72rem}
     .subject-students-info strong{display:block;color:var(--text);font-size:.88rem;overflow-wrap:anywhere}
-    .subject-students-toolbar{display:grid;grid-template-columns:minmax(180px,2fr) repeat(2,minmax(130px,1fr)) auto auto;gap:10px;align-items:end}
+    .subject-students-toolbar{display:grid;grid-template-columns:minmax(180px,2fr) repeat(2,minmax(130px,1fr)) auto auto auto;gap:10px;align-items:end}
     .subject-students-toolbar label{display:block;color:var(--text2);font-size:.76rem;font-weight:700}
     .subject-students-toolbar .filter-select{width:100%;margin-top:5px}
+    .subject-students-search{display:block;color:var(--text2);font-size:.76rem;font-weight:700}
+    .subject-students-search span{display:block;color:var(--text3);font-size:.72rem}
+    .subject-students-search .filter-select{width:100%;margin-top:5px}
+    .subject-students-assign{display:grid;grid-template-columns:minmax(180px,1fr) minmax(180px,2fr);gap:12px;align-items:center;margin-top:12px;color:var(--text2);font-size:.8rem;font-weight:700}
+    .subject-students-assign .filter-select{width:100%}
+    .subject-students-page{display:flex;justify-content:space-between;align-items:center;margin-top:8px;color:var(--text2);font-size:.78rem}
     .subject-students-count{margin:14px 0 8px;color:var(--text2);font-weight:700}
     .subject-students-error{margin:12px 0;padding:12px;border:1px solid var(--red);border-radius:8px;color:var(--red)}
     .subject-students-table-wrap{max-height:44vh;overflow:auto}
@@ -111,6 +182,7 @@ function injectStyles() {
       .subject-students-toolbar{grid-template-columns:1fr 1fr}
       .subject-students-toolbar label:first-child{grid-column:1/-1}
       .subject-students-toolbar button{grid-column:span 1}
+      .subject-students-assign{grid-template-columns:1fr}
       .subject-students-table-wrap{max-height:50vh}
     }
     @media print{
@@ -158,7 +230,7 @@ function fillFilters() {
   const sectionValue = sectionSelect.value
   const grades = [...new Set(assignedStudents.map(student => normalizedGrade(student.grade_level)).filter(Boolean))]
     .sort((left, right) => (Number(left) || 0) - (Number(right) || 0))
-  const sections = [...new Set(assignedStudents.map(student => String(student.section_id || '')).filter(Boolean))]
+  const sections = [...new Set(assignedStudents.map(student => String(student.assignedSectionId || '')).filter(Boolean))]
     .sort((left, right) => (sectionNames.get(left) || left).localeCompare(sectionNames.get(right) || right))
 
   gradeSelect.innerHTML = '<option value="">All Grades</option>' + grades.map(grade =>
@@ -181,7 +253,7 @@ function getFilteredStudents() {
     const searchMatches = !query || `${name} ${student.student_id || ''}`.toLocaleLowerCase().includes(query)
     return searchMatches &&
       (!grade || normalizedGrade(student.grade_level) === grade) &&
-      (!section || String(student.section_id || '') === section)
+      (!section || String(student.assignedSectionId || '') === section)
   })
 }
 
@@ -194,11 +266,11 @@ function renderStudents() {
   renderSubjectInfo()
 
   if (!total) {
-    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-title">0 Students</div><div class="empty-sub">No active students are assigned to this subject through its scheduled sections.</div></div></td></tr>'
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-title">0 Students</div><div class="empty-sub">No active students are assigned to this subject through its scheduled sections or back-subject enrollments.</div></div></td></tr>'
     return
   }
   if (!filtered.length) {
-    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-title">No matching students</div><div class="empty-sub">Adjust your search or filters.</div></div></td></tr>'
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-title">No matching students</div><div class="empty-sub">Adjust your search or filters.</div></div></td></tr>'
     return
   }
 
@@ -207,7 +279,8 @@ function renderStudents() {
       <td><code>${escapeHtml(student.student_id || '—')}</code></td>
       <td>${escapeHtml(formatUserName(student.name) || 'Unnamed Student')}</td>
       <td>${escapeHtml(gradeLabel(student.grade_level))}</td>
-      <td>${escapeHtml(sectionNames.get(String(student.section_id)) || '—')}</td>
+      <td>${escapeHtml(sectionNames.get(String(student.assignedSectionId)) || '—')}</td>
+      <td>${escapeHtml(student.enrollmentType === 'back' ? 'Back subject' : 'Regular')}</td>
       <td>${escapeHtml(student.gender || '—')}</td>
     </tr>
   `).join('')
@@ -239,6 +312,25 @@ async function fetchAllStudentRows(sectionIds, id) {
   }
 }
 
+async function fetchAllActiveStudents() {
+  const result = []
+  const pageSize = 1000
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase.from('profiles')
+      .select('id,name,student_id,grade_level,section_id,gender,status')
+      .eq('role', 'STUDENT')
+      .order('name', { ascending: true })
+      .range(offset, offset + pageSize - 1)
+    if (error) throw error
+    result.push(...(data || []))
+    if (!data || data.length < pageSize) {
+      return result.filter(student =>
+        !['inactive', 'archived', 'deleted'].includes(String(student.status || 'active').toLowerCase())
+      )
+    }
+  }
+}
+
 async function loadAssignedStudents() {
   const id = ++requestId
   const tbody = byId('subjectStudentsTableBody')
@@ -246,19 +338,37 @@ async function loadAssignedStudents() {
   errorBox.classList.add('hidden')
   errorBox.textContent = ''
   byId('subjectStudentsCount').textContent = 'Loading assigned students…'
-  tbody.innerHTML = '<tr><td colspan="5"><div class="loader"><div class="spinner"></div></div></td></tr>'
+  tbody.innerHTML = '<tr><td colspan="6"><div class="loader"><div class="spinner"></div></div></td></tr>'
 
   try {
     const { data: schedules, error: scheduleError } = await supabase
       .from('schedules')
-      .select('id,section_id,subject')
+      .select('id,section_id,subject_id,subject')
     if (scheduleError) throw scheduleError
 
-    let matchingSchedules = (schedules || []).filter(schedule => subjectMatchesSchedule(activeSubject, schedule))
-    if (activeSectionId) {
-      matchingSchedules = matchingSchedules.filter(schedule => String(schedule.section_id || '') === String(activeSectionId))
+    const hasSubjectId = activeSubject.id !== null && activeSubject.id !== undefined && activeSubject.id !== ''
+    const matchingSchedules = (schedules || []).filter(schedule =>
+      (hasSubjectId && String(schedule.subject_id || '') === String(activeSubject.id)) ||
+      (!schedule.subject_id && subjectMatchesSchedule(activeSubject, schedule))
+    )
+    const regularSchedules = activeSectionId
+      ? matchingSchedules.filter(schedule => String(schedule.section_id || '') === String(activeSectionId))
+      : matchingSchedules
+
+    let enrollments = []
+    if (hasSubjectId) {
+      const { data, error } = await supabase
+        .from('student_back_subject_enrollments')
+        .select('student_id,section_id')
+        .eq('subject_id', activeSubject.id)
+      if (error) throw error
+      enrollments = data || []
     }
-    const sectionIds = [...new Set(matchingSchedules.map(schedule => schedule.section_id).filter(Boolean).map(String))]
+
+    const sectionIds = [...new Set([
+      ...matchingSchedules.map(schedule => schedule.section_id),
+      ...(enrollments || []).map(enrollment => enrollment.section_id),
+    ].filter(Boolean).map(String))]
     let sections = []
     if (sectionIds.length) {
       const { data, error } = await supabase.from('sections').select('id,name,grade_level').in('id', sectionIds)
@@ -268,23 +378,56 @@ async function loadAssignedStudents() {
     if (id !== requestId) return
     sectionNames = new Map(sections.map(section => [String(section.id), section.name || `Section ${section.id}`]))
 
-    let students = sectionIds.length ? await fetchAllStudentRows(sectionIds, id) : []
+    const regularSectionIds = [...new Set(regularSchedules.map(schedule => String(schedule.section_id || '')).filter(Boolean))]
+    const backEnrollments = activeSectionId
+      ? (enrollments || []).filter(enrollment => String(enrollment.section_id) === String(activeSectionId))
+      : enrollments || []
+    let students = regularSectionIds.length ? await fetchAllStudentRows(regularSectionIds, id) : []
     if (id !== requestId) return
-    const seen = new Set()
-    assignedStudents = students.filter(student => {
+    const regularStudents = students.filter(student => {
       const status = String(student.status || 'active').toLowerCase()
-      if (['inactive', 'archived', 'deleted'].includes(status) || seen.has(student.id)) return false
-      seen.add(student.id)
+      return !['inactive', 'archived', 'deleted'].includes(status)
+    }).map(student => ({ ...student, assignedSectionId: student.section_id, enrollmentType: 'regular' }))
+
+    const backStudentIds = [...new Set(backEnrollments.map(enrollment => String(enrollment.student_id)))]
+    let backStudents = []
+    if (backStudentIds.length) {
+      const { data, error } = await supabase.from('profiles')
+        .select('id,name,student_id,grade_level,section_id,gender,status')
+        .in('id', backStudentIds)
+        .eq('role', 'STUDENT')
+      if (error) throw error
+      if (id !== requestId) return
+      const backStudentsById = new Map((data || []).map(student => [String(student.id), student]))
+      backStudents = backEnrollments.flatMap(enrollment => {
+        const student = backStudentsById.get(String(enrollment.student_id))
+        if (!student || ['inactive', 'archived', 'deleted'].includes(String(student.status || 'active').toLowerCase())) return []
+        return [{ ...student, assignedSectionId: enrollment.section_id, enrollmentType: 'back' }]
+      })
+    }
+
+    const assignedKeys = new Set()
+    assignedStudents = [...regularStudents, ...backStudents].filter(student => {
+      const key = `${student.id}:${student.assignedSectionId}:${student.enrollmentType}`
+      if (assignedKeys.has(key)) return false
+      assignedKeys.add(key)
       return true
     })
+    eligibleSections = sections.filter(section =>
+      matchingSchedules.some(schedule =>
+        String(schedule.section_id) === String(section.id) &&
+        String(schedule.subject_id || '') === String(activeSubject.id)
+      )
+    )
     fillFilters()
     renderSubjectInfo()
     renderStudents()
+    renderCandidateStudents()
   } catch (error) {
     if (id !== requestId) return
     assignedStudents = []
     byId('subjectStudentsCount').textContent = 'Student count unavailable'
-    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-title">Could not load assigned students</div><div class="empty-sub">See the error above, then retry or contact an administrator.</div></div></td></tr>'
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-title">Could not load assigned students</div><div class="empty-sub">See the error above, then retry or contact an administrator.</div></div></td></tr>'
     errorBox.textContent = `Assigned students could not be loaded: ${error.message || 'Unknown error.'}`
     errorBox.classList.remove('hidden')
     showToast('Subject students unavailable', error.message || 'Unable to load assigned students.', 'error')
@@ -296,12 +439,156 @@ function startRealtimeRefresh() {
   realtimeChannel = supabase.channel(`subject-students-${Date.now()}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, scheduleRealtimeRefresh)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'schedules' }, scheduleRealtimeRefresh)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'student_back_subject_enrollments' }, scheduleRealtimeRefresh)
     .subscribe()
 }
 
 function scheduleRealtimeRefresh() {
   clearTimeout(refreshTimer)
   refreshTimer = setTimeout(loadAssignedStudents, 250)
+}
+
+function getFilteredCandidates() {
+  const query = (byId('addBackSubjectStudentSearch')?.value || '').trim().toLocaleLowerCase()
+  return candidateStudents.filter(student =>
+    !query || `${formatUserName(student.name)} ${student.student_id || ''}`.toLocaleLowerCase().includes(query)
+  )
+}
+
+function renderCandidateStudents() {
+  const tbody = byId('addBackSubjectStudentRows')
+  if (!tbody || byId('addBackSubjectStudentModal')?.classList.contains('hidden')) return
+
+  const filtered = getFilteredCandidates()
+  const pageSize = 50
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  candidatePage = Math.min(candidatePage, totalPages)
+  const pageRows = filtered.slice((candidatePage - 1) * pageSize, candidatePage * pageSize)
+
+  if (!filtered.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-title">No students found</div><div class="empty-sub">Try another name or LRN.</div></div></td></tr>'
+  } else {
+    tbody.innerHTML = pageRows.map(student => {
+      const alreadyAssigned = assignedStudents.some(item => String(item.id) === String(student.id))
+      return `<tr>
+        <td><input type="radio" name="backSubjectStudent" value="${escapeAttr(student.id)}" aria-label="Select ${escapeAttr(formatUserName(student.name))}" ${String(student.id) === selectedCandidateId ? 'checked' : ''} ${alreadyAssigned ? 'disabled' : ''}></td>
+        <td><code>${escapeHtml(student.student_id || '—')}</code></td>
+        <td>${escapeHtml(formatUserName(student.name) || 'Unnamed Student')}</td>
+        <td>${escapeHtml(gradeLabel(student.grade_level))}</td>
+        <td>${escapeHtml(sectionNames.get(String(student.section_id)) || '—')}</td>
+      </tr>`
+    }).join('')
+  }
+
+  const status = byId('addBackSubjectStudentStatus')
+  status.innerHTML = `${filtered.length} active students found${filtered.length ? ` · page ${candidatePage} of ${totalPages}` : ''}` +
+    (filtered.length > pageSize
+      ? `<span class="subject-students-page"><button class="btn btn-secondary" type="button" data-candidate-page="previous" ${candidatePage <= 1 ? 'disabled' : ''}>Previous</button><button class="btn btn-secondary" type="button" data-candidate-page="next" ${candidatePage >= totalPages ? 'disabled' : ''}>Next</button></span>`
+      : '')
+  status.querySelector('[data-candidate-page="previous"]')?.addEventListener('click', () => {
+    candidatePage -= 1
+    renderCandidateStudents()
+  })
+  status.querySelector('[data-candidate-page="next"]')?.addEventListener('click', () => {
+    candidatePage += 1
+    renderCandidateStudents()
+  })
+}
+
+async function openAddStudentModal() {
+  if (!canManageBackSubjects) return
+  ensureAddStudentModal()
+  selectedCandidateId = ''
+  candidatePage = 1
+  byId('addBackSubjectStudentSearch').value = ''
+  byId('addBackSubjectStudentError').classList.add('hidden')
+  byId('addBackSubjectStudentError').textContent = ''
+  byId('addBackSubjectStudentInfo').textContent = `Subject: ${activeSubject.name || activeSubject.code || '—'} · Grade ${normalizedGrade(activeSubject.grade_level) || '—'}`
+  const sectionSelect = byId('addBackSubjectSection')
+  sectionSelect.innerHTML = '<option value="">Select section…</option>' + eligibleSections.map(section =>
+    `<option value="${escapeAttr(section.id)}">${escapeHtml(`${section.name || `Section ${section.id}`} (${gradeLabel(section.grade_level)})`)}</option>`
+  ).join('')
+
+  byId('addBackSubjectStudentRows').innerHTML = '<tr><td colspan="5"><div class="loader"><div class="spinner"></div></div></td></tr>'
+  byId('addBackSubjectStudentStatus').textContent = 'Loading active students…'
+  byId('saveBackSubjectStudent').disabled = true
+  byId('addBackSubjectStudentModal').classList.remove('hidden')
+  byId('addBackSubjectStudentSearch').focus()
+
+  try {
+    candidateStudents = await fetchAllActiveStudents()
+    const candidateSectionIds = [...new Set(candidateStudents.map(student => String(student.section_id || '')).filter(Boolean))]
+    if (candidateSectionIds.length) {
+      const { data, error } = await supabase.from('sections')
+        .select('id,name')
+        .in('id', candidateSectionIds)
+      if (error) throw error
+      for (const section of data || []) {
+        sectionNames.set(String(section.id), section.name || `Section ${section.id}`)
+      }
+    }
+    renderCandidateStudents()
+    if (!eligibleSections.length) {
+      byId('addBackSubjectStudentError').textContent = 'No section has a schedule for this subject yet. Add the subject schedule before assigning back-subject students.'
+      byId('addBackSubjectStudentError').classList.remove('hidden')
+    }
+    byId('saveBackSubjectStudent').disabled = !eligibleSections.length
+  } catch (error) {
+    candidateStudents = []
+    byId('addBackSubjectStudentStatus').textContent = 'Student list unavailable.'
+    byId('addBackSubjectStudentError').textContent = `Students could not be loaded: ${error.message || 'Unknown error.'}`
+    byId('addBackSubjectStudentError').classList.remove('hidden')
+  }
+}
+
+async function saveBackSubjectStudent() {
+  const student = candidateStudents.find(item => String(item.id) === selectedCandidateId)
+  const sectionId = byId('addBackSubjectSection').value
+  const errorBox = byId('addBackSubjectStudentError')
+  const button = byId('saveBackSubjectStudent')
+  errorBox.classList.add('hidden')
+  errorBox.textContent = ''
+
+  if (!student || !sectionId) {
+    errorBox.textContent = 'Select one student and the section assigned to this back subject.'
+    errorBox.classList.remove('hidden')
+    return
+  }
+  if (assignedStudents.some(item => String(item.id) === String(student.id))) {
+    errorBox.textContent = 'This student is already assigned to this subject.'
+    errorBox.classList.remove('hidden')
+    return
+  }
+
+  button.disabled = true
+  button.textContent = 'Adding…'
+  try {
+    const { error } = await supabase.from('student_back_subject_enrollments').insert({
+      student_id: student.id,
+      subject_id: activeSubject.id,
+      section_id: sectionId,
+    })
+    if (error) throw error
+
+    showToast('Student added', `${formatUserName(student.name)} was added to this back subject.`, 'success')
+    closeAddStudentModal()
+    await loadAssignedStudents()
+  } catch (error) {
+    const message = error.code === '23505'
+      ? 'This student is already enrolled in this subject.'
+      : error.message || 'Could not add this student to the subject.'
+    errorBox.textContent = message
+    errorBox.classList.remove('hidden')
+    showToast('Student not added', message, 'error')
+  } finally {
+    button.disabled = false
+    button.textContent = 'Add to Subject'
+  }
+}
+
+function closeAddStudentModal() {
+  byId('addBackSubjectStudentModal')?.classList.add('hidden')
+  selectedCandidateId = ''
 }
 
 function exportSubjectStudents() {
@@ -313,12 +600,13 @@ function exportSubjectStudents() {
 
   const escapeCsv = value => `"${String(value ?? '').replace(/"/g, '""')}"`
   const rows = [
-    ['LRN Number', 'Student Name', 'Grade Level', 'Section', 'Gender'],
+    ['LRN Number', 'Student Name', 'Grade Level', 'Assigned Section', 'Enrollment', 'Gender'],
     ...filtered.map(student => [
       student.student_id || '',
       formatUserName(student.name) || 'Unnamed Student',
       gradeLabel(student.grade_level),
-      sectionNames.get(String(student.section_id)) || '',
+      sectionNames.get(String(student.assignedSectionId)) || '',
+      student.enrollmentType === 'back' ? 'Back subject' : 'Regular',
       student.gender || ''
     ])
   ]
@@ -380,8 +668,8 @@ async function printSubjectStudents() {
         </div>
       </section>
       <div class="subject-students-print-content">
-        <table><thead><tr><th>LRN Number</th><th>Student Name</th><th>Grade Level</th><th>Section</th><th>Gender</th></tr></thead>
-          <tbody>${filtered.map(student => `<tr><td>${escapeHtml(student.student_id || '—')}</td><td>${escapeHtml(formatUserName(student.name) || 'Unnamed Student')}</td><td>${escapeHtml(gradeLabel(student.grade_level))}</td><td>${escapeHtml(sectionNames.get(String(student.section_id)) || '—')}</td><td>${escapeHtml(student.gender || '—')}</td></tr>`).join('') || '<tr><td colspan="5">No students match the selected filters.</td></tr>'}</tbody>
+        <table><thead><tr><th>LRN Number</th><th>Student Name</th><th>Grade Level</th><th>Assigned Section</th><th>Enrollment</th><th>Gender</th></tr></thead>
+          <tbody>${filtered.map(student => `<tr><td>${escapeHtml(student.student_id || '—')}</td><td>${escapeHtml(formatUserName(student.name) || 'Unnamed Student')}</td><td>${escapeHtml(gradeLabel(student.grade_level))}</td><td>${escapeHtml(sectionNames.get(String(student.assignedSectionId)) || '—')}</td><td>${escapeHtml(student.enrollmentType === 'back' ? 'Back subject' : 'Regular')}</td><td>${escapeHtml(student.gender || '—')}</td></tr>`).join('') || '<tr><td colspan="6">No students match the selected filters.</td></tr>'}</tbody>
         </table>
       </div>
       <footer class="subject-students-print-footer">
@@ -394,7 +682,7 @@ async function printSubjectStudents() {
   }
 }
 
-export function openSubjectStudentList(subject, { sectionId = '' } = {}) {
+export function openSubjectStudentList(subject, { sectionId = '', canManage = true } = {}) {
   if (!subject?.id && !subject?.name && !subject?.code) {
     showToast('Subject unavailable', 'The selected subject could not be identified.', 'error')
     return
@@ -402,11 +690,15 @@ export function openSubjectStudentList(subject, { sectionId = '' } = {}) {
   ensureModal()
   activeSubject = { ...subject }
   activeSectionId = sectionId ? String(sectionId) : ''
+  canManageBackSubjects = canManage
   assignedStudents = []
+  eligibleSections = []
+  candidateStudents = []
   byId('subjectStudentsSearch').value = ''
   byId('subjectStudentsGrade').innerHTML = '<option value="">All Grades</option>'
   byId('subjectStudentsSection').innerHTML = '<option value="">All Sections</option>'
   byId('subjectStudentsSection').disabled = Boolean(activeSectionId)
+  byId('addSubjectStudent').classList.toggle('hidden', !canManageBackSubjects)
   renderSubjectInfo()
   byId('subjectStudentsModal').classList.remove('hidden')
   loadAssignedStudents()
@@ -416,6 +708,7 @@ export function openSubjectStudentList(subject, { sectionId = '' } = {}) {
 function closeSubjectStudents() {
   requestId += 1
   clearTimeout(refreshTimer)
+  closeAddStudentModal()
   if (realtimeChannel) {
     supabase.removeChannel(realtimeChannel)
     realtimeChannel = null

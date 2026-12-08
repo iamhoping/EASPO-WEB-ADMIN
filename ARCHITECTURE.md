@@ -526,11 +526,24 @@ school address to public branding data for official report headers. Web Admins
 can configure it in System Settings; report Print and PDF use the active report's
 filtered tables and summaries in a dedicated print layout.
 
-Subject student lists derive assignments from schedules: each subject's
-scheduled sections determine the active students shown, deduplicated by profile.
-The Web Admin/School Admin Subjects view and each teacher's own schedule expose
-the filtered, printable roster while retaining the existing RLS-scoped profile
-and schedule reads.
+Subject student lists include regular students from each subject's scheduled
+sections and explicit back-subject assignments from
+`student_back_subject_enrollments`. The latter links a student, subject, and
+assigned section without changing the student's profile grade, section, or
+status. A student can have multiple back subjects, with one section per subject;
+the database prevents duplicate student/subject assignments and requires the
+assigned section grade to match the subject. Admins manage these assignments;
+teachers can read enrollment details only for their own scheduled back subjects.
+Students and linked parents can read only permitted enrollments and schedules.
+The Student Portal keeps the regular section schedule and labels additional,
+subject-scoped back schedules separately. Apply
+`20261208000000_back_subject_enrollments.sql` before deploying these UI changes.
+Teacher attendance and grade rosters include students assigned to the exact
+back-subject section and subject schedule, without changing their profile
+section. Attendance can be submitted for selected students or for the whole
+visible roster, and its search supports student name and LRN. Apply
+`20261208000001_teacher_back_subject_attendance.sql` to authorize those exact
+back-subject attendance records while preserving teacher schedule scoping.
 
 New and edited account names use `Last Name, First Name`. Existing names without
 a comma are displayed unchanged because the single stored name field does not

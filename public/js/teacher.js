@@ -17,6 +17,7 @@ const state = {
   sections: [],
   subjects: [],
   students: [],
+  backEnrollments: [],
   attendance: [],
   grades: [],
   schedulePage: 1,
@@ -171,6 +172,56 @@ async function fetchTeacherStudents(sectionIds = []) {
   return data || []
 }
 
+async function fetchTeacherStudentsByIds(studentIds = []) {
+  if (!studentIds.length) return []
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, name, student_id, section_id, grade_level')
+    .eq('role', 'STUDENT')
+    .in('id', studentIds)
+    .order('name', { ascending: true })
+
+  if (error) throw error
+  return data || []
+}
+
+async function loadTeacherStudents(sectionIds = []) {
+  state.students = await fetchTeacherStudents(sectionIds)
+  state.backEnrollments = []
+
+  try {
+    const { data, error } = await supabase
+      .from('student_back_subject_enrollments')
+      .select('student_id, subject_id, section_id')
+    if (error) throw error
+
+    const backEnrollments = data || []
+    const backStudentIds = [...new Set(backEnrollments.map(enrollment => String(enrollment.student_id)))]
+    const backStudents = await fetchTeacherStudentsByIds(backStudentIds)
+    const studentsById = new Map(state.students.map(student => [String(student.id), student]))
+    for (const student of backStudents) studentsById.set(String(student.id), student)
+    state.students = [...studentsById.values()].sort((left, right) =>
+      formatUserName(left.name).localeCompare(formatUserName(right.name))
+    )
+    state.backEnrollments = backEnrollments
+  } catch (error) {
+    console.error('Teacher back-subject student list error:', error)
+    showToast('Back-subject students unavailable', error.message || 'Could not load students assigned to your back-subject schedules.', 'error')
+  }
+}
+
+function isStudentAssignedToSchedule(student, schedule) {
+  if (!student || !schedule) return false
+  if (String(student.section_id || '') === String(schedule.section_id || '')) return true
+
+  return state.backEnrollments.some(enrollment =>
+    String(enrollment.student_id) === String(student.id) &&
+    String(enrollment.section_id) === String(schedule.section_id) &&
+    String(enrollment.subject_id) === String(schedule.subject_id)
+  )
+}
+
 async function fetchTeacherAttendance(studentIds = []) {
   if (!studentIds.length) return []
 
@@ -207,22 +258,21 @@ function renderTeacherAttendanceEntry() {
 
   const schedule = byId(state.schedules, scheduleId)
   if (!schedule) {
-    tbody.innerHTML = '<tr><td colspan="2">Select a schedule to load its students.</td></tr>'
+    tbody.innerHTML = '<tr><td colspan="3">Select a schedule to load its students.</td></tr>'
     return
   }
 
-  const students = state.students.filter(student =>
-    String(student.section_id || '') === String(schedule.section_id || '')
-  )
+  const students = state.students.filter(student => isStudentAssignedToSchedule(student, schedule))
 
   if (!students.length) {
-    tbody.innerHTML = '<tr><td colspan="2">No students are assigned to this schedule.</td></tr>'
+    tbody.innerHTML = '<tr><td colspan="3">No students are assigned to this schedule.</td></tr>'
     return
   }
 
   tbody.innerHTML = students.map(student => `
-    <tr>
+    <tr data-attendance-search="${escapeHtml(`${formatUserName(student.name)} ${student.student_id || ''}`.toLocaleLowerCase())}">
       <td>${escapeHtml(formatUserName(student.name))}</td>
+      <td>${escapeHtml(student.student_id || '—')}</td>
       <td>
         <select class="form-select" data-attendance-student="${escapeHtml(student.id)}" aria-label="Attendance status for ${escapeHtml(formatUserName(student.name))}">
           <option value="">Select status</option>
@@ -233,6 +283,14 @@ function renderTeacherAttendanceEntry() {
       </td>
     </tr>
   `).join('')
+  filterTeacherAttendanceEntries()
+}
+
+function filterTeacherAttendanceEntries() {
+  const query = normalizeText(document.getElementById('teacherAttendanceStudentSearch')?.value || '')
+  document.querySelectorAll('#teacherAttendanceEntryBody [data-attendance-search]').forEach(row => {
+    row.classList.toggle('hidden', Boolean(query) && !row.dataset.attendanceSearch.includes(query))
+  })
 }
 
 async function fetchTeacherGrades(studentIds = []) {
@@ -284,7 +342,6 @@ function populateTeacherFilters() {
   const allSubjects = buildSubjectOptions()
   const sectionKeys = [...new Set([
     ...state.schedules.map(schedule => schedule.section_id).filter(Boolean),
-    ...state.students.map(student => student.section_id).filter(Boolean),
     ...state.sections.map(section => section.id).filter(Boolean)
   ])]
 
@@ -376,7 +433,7 @@ function renderTeacherSchedule() {
     const sectionName = schedule.sections?.name || '—'
     const linkedSubject = getSubjectById(schedule.subject_id) || schedule.subjects || null
     const subjectName = linkedSubject?.name || schedule.subject || '—'
-    const studentCount = state.students.filter(student => String(student.section_id) === String(schedule.section_id)).length
+    const studentCount = state.students.filter(student => isStudentAssignedToSchedule(student, schedule)).length
 
     return `
       <tr>
@@ -408,9 +465,10 @@ function renderTeacherAttendance() {
   const filtered = state.attendance.filter(row => {
     const student = byId(state.students, row.student_id)
     const schedule = byId(state.schedules, row.schedule_id) ||
-      state.schedules.find(item => String(item.section_id) === String(student?.section_id || ''))
+      state.schedules.find(item => isStudentAssignedToSchedule(student, item))
     const matchesSubject = !subjectFilter || String(schedule?.subject_id || schedule?.subject || '') === String(subjectFilter) || String(schedule?.subjects?.id || '') === String(subjectFilter)
-    const matchesSection = !sectionFilter || String(student?.section_id || '') === String(sectionFilter) || String(schedule?.section_id || '') === String(sectionFilter)
+    const recordSectionId = schedule?.section_id || student?.section_id || ''
+    const matchesSection = !sectionFilter || String(recordSectionId) === String(sectionFilter)
     const matchesDate = !dateFilter || (row.attendance_date || '').startsWith(dateFilter)
     return matchesSubject && matchesSection && matchesDate
   })
@@ -458,13 +516,9 @@ function populateGradeStudentList() {
     return subjectMatches && sectionMatches
   })
 
-  const eligibleSectionIds = [...new Set(eligibleSchedules.map(schedule => schedule.section_id).filter(Boolean))]
-
-  const allowedStudents = state.students.filter(student => {
-    const sectionMatches = !sectionId || String(student.section_id) === String(sectionId)
-    const subjectMatches = !subjectId || eligibleSectionIds.includes(student.section_id)
-    return sectionMatches && subjectMatches && eligibleSectionIds.includes(student.section_id)
-  })
+  const allowedStudents = state.students.filter(student =>
+    eligibleSchedules.some(schedule => isStudentAssignedToSchedule(student, schedule))
+  )
 
   studentSelect.innerHTML = '<option value="">Select student</option>' + allowedStudents.map(student => `<option value="${escapeHtml(student.id)}">${escapeHtml(formatUserName(student.name))} (${escapeHtml(student.student_id || 'No LRN')})</option>`).join('')
 }
@@ -489,13 +543,13 @@ function renderTeacherGradesTable() {
   tbody.innerHTML = pageItems.map(grade => {
     const student = byId(state.students, grade.student_id)
     const scheduleMatch = state.schedules.find(schedule =>
-      String(schedule.section_id) === String(student?.section_id || '') && (
-        String(schedule.subject_id || schedule.subject || '') === String(grade.subject_id || grade.subject || '') ||
+      isStudentAssignedToSchedule(student, schedule) && (
+        (grade.subject_id && String(schedule.subject_id || '') === String(grade.subject_id)) ||
         normalizeText(schedule.subject || schedule.subjects?.name || '') === normalizeText(grade.subject || '')
       )
     )
     const subjectName = grade.subject || scheduleMatch?.subject || scheduleMatch?.subjects?.name || '—'
-    const sectionName = getSectionLabel(student?.section_id || scheduleMatch?.section_id || '')
+    const sectionName = getSectionLabel(scheduleMatch?.section_id || student?.section_id || '')
 
     return `
       <tr>
@@ -517,15 +571,16 @@ function renderTeacherGradesTable() {
 
 async function refreshTeacherDashboard() {
   const sectionIds = [...new Set(state.schedules.map(schedule => schedule.section_id).filter(Boolean))]
-  const studentIds = [...new Set(state.students.map(student => student.id).filter(Boolean))]
 
-  state.students = await fetchTeacherStudents(sectionIds)
+  await loadTeacherStudents(sectionIds)
+  const studentIds = [...new Set(state.students.map(student => student.id).filter(Boolean))]
   state.attendance = await fetchTeacherAttendance(studentIds)
   state.grades = await fetchTeacherGrades(studentIds)
 
   renderOverview()
   renderTeacherSchedule()
   renderTeacherAttendance()
+  renderTeacherAttendanceEntry()
   renderTeacherGradesTable()
   populateTeacherFilters()
   populateGradeStudentList()
@@ -550,7 +605,7 @@ async function initTeacherDashboard() {
         id: schedule.subject_id || '',
         name: schedule.subject || 'Subject',
       }
-      openSubjectStudentList(subject, { sectionId: schedule.section_id })
+      openSubjectStudentList(subject, { sectionId: schedule.section_id, canManage: false })
       return
     }
 
@@ -586,7 +641,7 @@ async function initTeacherDashboard() {
     state.subjects = []
   }
 
-  state.students = await fetchTeacherStudents(sectionIds)
+  await loadTeacherStudents(sectionIds)
   initCalendar({ studentIds: state.students.map(student => student.id) })
   const studentIds = state.students.map(student => student.id)
   state.attendance = await fetchTeacherAttendance(studentIds)
@@ -613,7 +668,15 @@ async function initTeacherDashboard() {
     state.attendancePage = 1
     renderTeacherAttendance()
   })
-  document.getElementById('teacherAttendanceSchedule')?.addEventListener('change', renderTeacherAttendanceEntry)
+  document.getElementById('teacherAttendanceStudentSearch')?.addEventListener('input', filterTeacherAttendanceEntries)
+  document.getElementById('teacherAttendanceStudentSearch')?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.preventDefault()
+  })
+  document.getElementById('teacherAttendanceSchedule')?.addEventListener('change', () => {
+    const search = document.getElementById('teacherAttendanceStudentSearch')
+    if (search) search.value = ''
+    renderTeacherAttendanceEntry()
+  })
   document.getElementById('teacherAttendanceForm')?.addEventListener('submit', async event => {
     event.preventDefault()
 
@@ -625,20 +688,28 @@ async function initTeacherDashboard() {
     }
 
     const entrySelects = [...document.querySelectorAll('#teacherAttendanceEntryBody [data-attendance-student]')]
-    const entries = entrySelects.map(select => ({
+    const entries = entrySelects.filter(select => select.value).map(select => ({
       student_id: select.dataset.attendanceStudent,
       status: select.value,
     }))
     const allowedStudentIds = new Set(state.students
-      .filter(student => String(student.section_id || '') === String(schedule.section_id || ''))
+      .filter(student => isStudentAssignedToSchedule(student, schedule))
       .map(student => String(student.id)))
 
-    if (!entries.length || entries.some(entry => !allowedStudentIds.has(String(entry.student_id)))) {
+    if (!entrySelects.length) {
       showToast('No students available', 'This schedule has no students assigned to your classes.', 'warning')
       return
     }
+    if (!entries.length) {
+      showToast('No attendance selected', 'Select a status for at least one student before saving.', 'warning')
+      return
+    }
+    if (entries.some(entry => !allowedStudentIds.has(String(entry.student_id)))) {
+      showToast('Access denied', 'One or more selected students are not assigned to this schedule.', 'error')
+      return
+    }
     if (entries.some(entry => !['present', 'late', 'absent'].includes(entry.status))) {
-      showToast('Missing attendance status', 'Select Present, Late, or Absent for every student before saving.', 'warning')
+      showToast('Invalid attendance status', 'Select Present, Late, or Absent for every student you want to save.', 'warning')
       return
     }
 
@@ -652,6 +723,10 @@ async function initTeacherDashboard() {
       })
 
       if (error) throw error
+      const submittedIds = new Set(entries.map(entry => String(entry.student_id)))
+      entrySelects.forEach(select => {
+        if (submittedIds.has(String(select.dataset.attendanceStudent))) select.value = ''
+      })
 
       const result = data || {}
       const recordedCount = Number(result.recorded_count || 0)
@@ -718,7 +793,7 @@ async function initTeacherDashboard() {
       )
     )
 
-    if (!student || !schedule || String(student.section_id) !== String(sectionId)) {
+    if (!student || !schedule || !isStudentAssignedToSchedule(student, schedule)) {
       showToast('Access denied', 'You can only enter grades for students in your assigned schedules.', 'error')
       return
     }

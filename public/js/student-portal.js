@@ -2,7 +2,7 @@ import { supabase } from './services/supabaseClient.js'
 import { logout } from './services/auth.js'
 import { loadSchoolBranding } from './modules/school-branding.js'
 import { formatUserName } from './utils/name-format.js'
-import { formatTime12Hour } from './utils/time-format.js'
+import { formatScheduleTimeRange, formatTime12Hour } from './utils/time-format.js'
 
 loadSchoolBranding()
 
@@ -176,7 +176,7 @@ async function loadStudentPortal() {
   }
 
   showStatus('Loading attendance, academic, and class records...')
-  const [attendanceResult, gradesResult, schedulesResult, sectionResult, teacherResult] = await Promise.all([
+  const [attendanceResult, gradesResult, schedulesResult, backEnrollmentsResult, sectionResult, teacherResult] = await Promise.all([
     fetchAllRows(() => supabase.from('attendance')
       .select('id,attendance_date,status,time_in,time_out,schedule_id,is_late')
       .eq('student_id', student.id)
@@ -192,6 +192,9 @@ async function loadStudentPortal() {
         .order('day', { ascending: true })
         .order('start_time', { ascending: true }))
       : Promise.resolve({ data: [], error: null }),
+    fetchAllRows(() => supabase.from('student_back_subject_enrollments')
+      .select('subject_id,section_id')
+      .eq('student_id', student.id)),
     student.section_id
       ? supabase.from('sections').select('id,name,grade_level').eq('id', student.section_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
@@ -200,14 +203,51 @@ async function loadStudentPortal() {
 
   const attendance = attendanceResult.data
   const grades = gradesResult.data
-  const schedules = schedulesResult.data
+  const regularSchedules = schedulesResult.data || []
+  const backEnrollments = backEnrollmentsResult.data || []
   const sectionRecord = sectionResult.data
   const failedSections = []
   if (attendanceResult.error) failedSections.push('attendance')
   if (gradesResult.error) failedSections.push('academic')
   if (schedulesResult.error) failedSections.push('class schedule')
+  if (backEnrollmentsResult.error) failedSections.push('back subject enrollment')
   if (sectionResult.error) failedSections.push('section')
   if (teacherResult.error) failedSections.push('teacher names')
+
+  let backSchedules = []
+  let backSectionRecords = []
+  let backSchedulesError = null
+  let backSectionsError = null
+  if (!backEnrollmentsResult.error && backEnrollments.length) {
+    const sectionIds = [...new Set(backEnrollments.map(enrollment => String(enrollment.section_id)))]
+    const subjectIds = [...new Set(backEnrollments.map(enrollment => String(enrollment.subject_id)))]
+    const [backScheduleResult, backSectionResult] = await Promise.all([
+      fetchAllRows(() => supabase.from('schedules')
+        .select('id,section_id,day,start_time,end_time,room,teacher_id,subject_id,subject')
+        .in('section_id', sectionIds)
+        .in('subject_id', subjectIds)
+        .order('day', { ascending: true })
+        .order('start_time', { ascending: true })),
+      fetchAllRows(() => supabase.from('sections')
+        .select('id,name,grade_level')
+        .in('id', sectionIds)),
+    ])
+    backSchedulesError = backScheduleResult.error
+    backSectionsError = backSectionResult.error
+    const enrollmentPairs = new Set(backEnrollments.map(enrollment =>
+      `${String(enrollment.section_id)}:${String(enrollment.subject_id)}`
+    ))
+    backSchedules = (backScheduleResult.data || [])
+      .filter(schedule => enrollmentPairs.has(`${String(schedule.section_id)}:${String(schedule.subject_id)}`))
+      .map(schedule => ({ ...schedule, scheduleType: 'back' }))
+    backSectionRecords = backSectionResult.data || []
+    if (backSchedulesError) failedSections.push('back subject schedule')
+    if (backSectionsError) failedSections.push('back subject section')
+  }
+  const schedules = [
+    ...regularSchedules.map(schedule => ({ ...schedule, scheduleType: 'regular' })),
+    ...backSchedules,
+  ]
 
   const uniqueAttendance = []
   const seen = new Set()
@@ -253,6 +293,9 @@ async function loadStudentPortal() {
   const teacherNames = new Map((teacherResult.data || []).map(teacher => [
     String(teacher.id), formatUserName(teacher.name),
   ]))
+  const backSectionNames = new Map(backSectionRecords.map(section => [
+    String(section.id), `${section.grade_level ? gradeLabel(section.grade_level) : ''}${section.name ? `${section.grade_level ? ' · ' : ''}${section.name}` : ''}`,
+  ]))
 
   const personal = `<div class="student-profile-fields">${[
     field('LRN Number', student.student_id),
@@ -270,7 +313,7 @@ async function loadStudentPortal() {
     const schedule = scheduleById.get(String(record.schedule_id))
     const subjectName = schedule?.subject || subjectNames.get(String(schedule?.subject_id)) || '—'
     const status = record.is_late && String(record.status).toLowerCase() === 'present' ? 'Late' : record.status || '—'
-    return `<tr><td>${escapeHtml(formatDate(record.attendance_date))}</td><td>${escapeHtml(subjectName)}</td><td>${escapeHtml(schedule?.day || '—')}</td><td>${escapeHtml(schedule ? `${schedule.start_time || '—'}–${schedule.end_time || '—'}` : '—')}</td><td>${escapeHtml(schedule?.room || '—')}</td><td>${escapeHtml(formatTime12Hour(record.time_in))}</td><td>${escapeHtml(formatTime12Hour(record.time_out))}</td><td>${escapeHtml(status)}</td></tr>`
+    return `<tr><td>${escapeHtml(formatDate(record.attendance_date))}</td><td>${escapeHtml(subjectName)}</td><td>${escapeHtml(schedule?.day || '—')}</td><td>${escapeHtml(schedule ? formatScheduleTimeRange(schedule.start_time, schedule.end_time) : '—')}</td><td>${escapeHtml(schedule?.room || '—')}</td><td>${escapeHtml(formatTime12Hour(record.time_in))}</td><td>${escapeHtml(formatTime12Hour(record.time_out))}</td><td>${escapeHtml(status)}</td></tr>`
   }).join('')
   const attendanceContent = `${attendanceSummary}<div class="table-wrap"><table><thead><tr><th>Date</th><th>Subject</th><th>Day</th><th>Schedule</th><th>Room</th><th>Time In</th><th>Time Out</th><th>Status</th></tr></thead><tbody>${attendanceRows || '<tr><td colspan="8">No attendance records.</td></tr>'}</tbody></table></div>`
 
@@ -280,8 +323,15 @@ async function loadStudentPortal() {
   const gradeRows = (grades || []).map(grade => `<tr><td>${escapeHtml(grade.subject || subjectNames.get(String(grade.subject_id)) || '—')}</td><td>${escapeHtml(grade.quarter || '—')}</td><td>${escapeHtml(grade.score ?? '—')}</td><td>${escapeHtml(teacherNames.get(String(grade.teacher_id)) || '—')}</td><td>${escapeHtml(formatDate(grade.created_at))}</td></tr>`).join('')
   const academicContent = `${field('Average of recorded grades', recordedAverage)}<div class="table-wrap"><table><thead><tr><th>Subject</th><th>Quarter</th><th>Grade</th><th>Teacher</th><th>Date</th></tr></thead><tbody>${gradeRows || '<tr><td colspan="5">No grade records.</td></tr>'}</tbody></table></div>`
 
-  const scheduleRows = (schedules || []).map(schedule => `<tr><td>${escapeHtml(schedule.subject || subjectNames.get(String(schedule.subject_id)) || '—')}</td><td>${escapeHtml(schedule.day || '—')}</td><td>${escapeHtml(`${schedule.start_time || '—'}–${schedule.end_time || '—'}`)}</td><td>${escapeHtml(schedule.room || '—')}</td><td>${escapeHtml(teacherNames.get(String(schedule.teacher_id)) || '—')}</td></tr>`).join('')
-  const scheduleContent = `<div class="student-profile-fields">${field('Current Grade and Section', `${student.grade_level ? gradeLabel(student.grade_level) : ''}${sectionRecord?.name ? `${student.grade_level ? ' · ' : ''}${sectionRecord.name}` : ''}`)}</div><div class="table-wrap"><table><thead><tr><th>Subject</th><th>Day</th><th>Time</th><th>Room</th><th>Teacher</th></tr></thead><tbody>${scheduleRows || '<tr><td colspan="5">No class schedules available.</td></tr>'}</tbody></table></div>`
+  const scheduleRows = schedules.map(schedule => {
+    const isBackSubject = schedule.scheduleType === 'back'
+    const assignedSection = isBackSubject
+      ? backSectionNames.get(String(schedule.section_id)) || 'Assigned back-subject section'
+      : `${student.grade_level ? gradeLabel(student.grade_level) : ''}${sectionRecord?.name ? `${student.grade_level ? ' · ' : ''}${sectionRecord.name}` : ''}`
+    const subjectName = schedule.subject || subjectNames.get(String(schedule.subject_id)) || '—'
+    return `<tr><td>${escapeHtml(isBackSubject ? 'Back subject' : 'Regular')}</td><td>${escapeHtml(subjectName)}<small class="student-profile-schedule-section">${escapeHtml(assignedSection || '—')}</small></td><td>${escapeHtml(schedule.day || '—')}</td><td>${escapeHtml(formatScheduleTimeRange(schedule.start_time, schedule.end_time))}</td><td>${escapeHtml(schedule.room || '—')}</td><td>${escapeHtml(teacherNames.get(String(schedule.teacher_id)) || '—')}</td></tr>`
+  }).join('')
+  const scheduleContent = `<div class="student-profile-fields">${field('Current Grade and Section', `${student.grade_level ? gradeLabel(student.grade_level) : ''}${sectionRecord?.name ? `${student.grade_level ? ' · ' : ''}${sectionRecord.name}` : ''}`)}</div><div class="table-wrap"><table><thead><tr><th>Schedule Type</th><th>Subject / Enrolled Section</th><th>Day</th><th>Time</th><th>Room</th><th>Teacher</th></tr></thead><tbody>${scheduleRows || '<tr><td colspan="6">No class schedules available.</td></tr>'}</tbody></table></div>`
   const parentContent = (parentResult.data || []).map(parent => `<div class="student-profile-fields">${field('Guardian Email', formatUserName(parent.name))}${field('Relationship', parent.relation)}${field('Contact Number', parent.contact)}${field('Email Address', parent.email)}</div>`).join('') ||
     (student.guardian_email ? field('Guardian Email', student.guardian_email) : '')
 
