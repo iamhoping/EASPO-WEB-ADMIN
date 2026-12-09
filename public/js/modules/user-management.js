@@ -32,6 +32,17 @@ function usernameFor(user) {
   return user.username || (user.email || '').split('@')[0] || 'unassigned'
 }
 
+function userIdentifierFor(user) {
+  const identifier = ({
+    WEB_ADMIN: user.id,
+    SCHOOL_ADMIN: user.id,
+    STUDENT: user.student_id,
+    TEACHER: user.teacher_id,
+    PARENT: user.parent_id,
+  })[user.role]
+  return identifier || (['WEB_ADMIN', 'SCHOOL_ADMIN', 'SCANNER'].includes(user.role) ? user.id : '-')
+}
+
 function roleLabel(role) {
   return ({
     WEB_ADMIN: 'Web Admin',
@@ -72,7 +83,7 @@ async function fetchAllUsers() {
   for (let offset = 0; ; offset += DATA_PAGE_SIZE) {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id,name,email,role,status')
+      .select('id,name,email,role,status,student_id,teacher_id,parent_id')
       .or('status.is.null,status.neq.archived')
       .order('name', { ascending: true })
       .order('id', { ascending: true })
@@ -133,16 +144,17 @@ async function printUserManagement() {
       </section>
       <div class="user-management-print-content">
         <table>
-          <thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+          <thead><tr><th>ID</th><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
           <tbody>${filteredUsers.map(user => `
             <tr>
+              <td>${escapeHtml(userIdentifierFor(user))}</td>
               <td>${escapeHtml(formatUserName(user.name) || 'Unnamed User')}</td>
               <td>${escapeHtml(usernameFor(user))}</td>
               <td>${escapeHtml(user.email || '—')}</td>
               <td>${escapeHtml(roleLabel(user.role))}</td>
               <td>${escapeHtml(normalizeStatus(user.status).replace(/^./, char => char.toUpperCase()))}</td>
             </tr>
-          `).join('') || '<tr><td colspan="5">No users match the selected filters.</td></tr>'}</tbody>
+          `).join('') || '<tr><td colspan="6">No users match the selected filters.</td></tr>'}</tbody>
         </table>
       </div>
       <footer class="user-management-print-footer">
@@ -165,7 +177,7 @@ export async function loadUserManagement() {
   const printButton = document.getElementById('printUserManagementBtn')
   if (printButton) printButton.disabled = true
   const tbody = document.getElementById('userManagementTableBody')
-  if (tbody) tbody.innerHTML = '<tr><td colspan="6"><div class="loader"><div class="spinner"></div></div></td></tr>'
+  if (tbody) tbody.innerHTML = '<tr><td colspan="7"><div class="loader"><div class="spinner"></div></div></td></tr>'
   setText('userManagementCount', 'Loading...')
   setText('userManagementTotal', 'Loading users...')
 
@@ -173,7 +185,7 @@ export async function loadUserManagement() {
 
   if (result.error) {
     if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><div class="empty-title">Could not load users</div><div class="empty-sub">${escapeHtml(result.error.message)}</div></div></td></tr>`
+      tbody.innerHTML = `<tr><td colspan="7"><div class="empty-state"><div class="empty-title">Could not load users</div><div class="empty-sub">${escapeHtml(result.error.message)}</div></div></td></tr>`
     }
     setText('userManagementCount', 'Unable to load users')
     setText('userManagementTotal', '0 users')
@@ -197,6 +209,7 @@ export function applyUserManagementFilters() {
       const userStatus = normalizeStatus(user.status)
       const haystack = [
         formatUserName(user.name),
+        userIdentifierFor(user),
         user.email,
         usernameFor(user),
         roleLabel(user.role),
@@ -227,7 +240,7 @@ function renderUsers() {
   if (totalEl) totalEl.textContent = `${allTotal} registered user${allTotal === 1 ? '' : 's'}`
 
   if (!total) {
-    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-title">No users found</div><div class="empty-sub">Adjust your search, role, status, or sort controls.</div></div></td></tr>'
+    tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-title">No users found</div><div class="empty-sub">Adjust your search, role, status, or sort controls.</div></div></td></tr>'
     if (countEl) countEl.textContent = '0 users'
     const pagination = document.getElementById('userManagementPagination')
     if (pagination) pagination.innerHTML = ''
@@ -243,15 +256,16 @@ function renderUsers() {
     const statusLabel = status.charAt(0).toUpperCase() + status.slice(1)
     const name = formatUserName(user.name) || 'Unnamed User'
     const username = usernameFor(user)
+    const userId = userIdentifierFor(user)
 
     return `
       <tr>
+        <td data-label="ID">${escapeHtml(userId)}</td>
         <td data-label="Full Name">
           <div class="ent-row">
             <div class="av ${avColor(name)}">${escapeHtml(initials(name))}</div>
             <div>
               <div class="ent-name">${escapeHtml(name)}</div>
-              <div class="ent-sub">${escapeHtml(user.id)}</div>
             </div>
           </div>
         </td>
