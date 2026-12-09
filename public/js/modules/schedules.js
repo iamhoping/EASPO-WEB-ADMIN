@@ -1,6 +1,8 @@
 import { supabase } from '../services/supabaseClient.js'
 import { showToast } from '../ui/toast.js'
 import { formatUserName } from '../utils/name-format.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountList } from '../utils/account-list-print.js'
 
 let allSchedules = []
 let allTeachers = []
@@ -8,6 +10,7 @@ let allSections = []
 let allSubjects = []
 let currentPage = 1
 const PER_PAGE = 10
+const DATA_PAGE_SIZE = 1000
 const DAY_OPTIONS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const ALLOWED_START_MINUTES = 7 * 60
 const ALLOWED_END_MINUTES = 18 * 60
@@ -313,19 +316,39 @@ function renderScheduleRows(list) {
 }
 
 export async function loadScheduleManagement() {
+  const printButton = document.getElementById('printSchedulesBtn')
+  if (printButton) printButton.disabled = true
   const tbody = document.getElementById('schedulesTableBody')
   if (tbody) tbody.innerHTML = `<tr><td colspan="8"><div class="loader"><div class="spinner"></div></div></td></tr>`
 
   const [teacherResult, sectionResult, subjectResult, scheduleResult] = await Promise.all([
-    supabase.from('profiles').select('id,name,teacher_id').eq('role', 'TEACHER').or('status.is.null,status.neq.archived').order('name', { ascending: true }),
-    supabase.from('sections').select('id,name,grade_level').order('name', { ascending: true }),
-    supabase.from('subjects').select('*').order('name', { ascending: true }),
-    supabase.from('schedules').select('*').order('day', { ascending: true })
+    fetchAllPages((from, to) => supabase.from('profiles').select('id,name,teacher_id')
+      .eq('role', 'TEACHER')
+      .or('status.is.null,status.neq.archived')
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE),
+    fetchAllPages((from, to) => supabase.from('sections').select('id,name,grade_level')
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE),
+    fetchAllPages((from, to) => supabase.from('subjects').select('*')
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE),
+    fetchAllPages((from, to) => supabase.from('schedules').select('*')
+      .order('day', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE)
   ])
 
-  if (!teacherResult.error) allTeachers = teacherResult.data || []
-  if (!sectionResult.error) allSections = sectionResult.data || []
-  if (!subjectResult.error) allSubjects = subjectResult.data || []
+  allTeachers = teacherResult.data || []
+  allSections = sectionResult.data || []
+  allSubjects = subjectResult.data || []
+
+  if (teacherResult.error) showToast('Teachers unavailable', teacherResult.error.message, 'error')
+  if (sectionResult.error) showToast('Sections unavailable', sectionResult.error.message, 'error')
+  if (subjectResult.error) showToast('Subjects unavailable', subjectResult.error.message, 'error')
 
   if (scheduleResult.error) {
     console.error('Schedule management load error:', scheduleResult.error)
@@ -344,6 +367,33 @@ export async function loadScheduleManagement() {
   populateScheduleSelects()
   currentPage = 1
   renderFilteredSchedules()
+  if (printButton && !teacherResult.error && !sectionResult.error && !subjectResult.error && !scheduleResult.error) {
+    printButton.disabled = false
+  }
+}
+
+function printFilteredSchedules() {
+  const selectedDay = document.getElementById('scheduleDayFilter')
+  const rows = getFilteredSchedules().map(schedule => [
+    schedule.day,
+    `${formatDisplayTime(schedule.start_time)} to ${formatDisplayTime(schedule.end_time)}`,
+    schedule.room,
+    getTeacherName(schedule.teacher_id),
+    getSectionName(schedule.section_id),
+    getSubjectName(schedule),
+  ])
+  printAccountList({
+    title: 'Schedule Management',
+    columns: ['Day', 'Time', 'Room', 'Teacher', 'Section', 'Subject'],
+    rows,
+    filters: [
+      `Search: ${val('scheduleSearch') || 'All schedules'}`,
+      `Weekday: ${selectedDay?.selectedOptions?.[0]?.textContent.trim() || 'All weekdays'}`,
+    ],
+  }).catch(error => {
+    console.error('Schedules print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The schedule list could not be prepared for printing.', 'error')
+  })
 }
 
 function validateScheduleRecord(record, existingRows = allSchedules, ignoreId = '') {
@@ -550,6 +600,7 @@ window.confirmDeleteSchedule = async function(id, dayLabel) {
 
 export function initScheduleSection() {
   bindSectionSubjectFilters()
+  document.getElementById('printSchedulesBtn')?.addEventListener('click', printFilteredSchedules)
 
   document.getElementById('addScheduleBtn')?.addEventListener('click', () => {
     populateScheduleSelects()

@@ -2,6 +2,8 @@
 import { supabase } from '../services/supabaseClient.js'
 import { showToast } from '../ui/toast.js'
 import { formatUserName } from '../utils/name-format.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountList } from '../utils/account-list-print.js'
 
 let allGrades   = []
 let allStudents = []
@@ -9,6 +11,7 @@ let allSections = []
 let filtered    = []
 let currentPage = 1
 const PER_PAGE  = 15
+const DATA_PAGE_SIZE = 1000
 
 const val   = id => (document.getElementById(id)?.value || '').trim()
 const openM = id => document.getElementById(id)?.classList.remove('hidden')
@@ -42,12 +45,20 @@ function scoreBarColor(score) {
 
 // ── Populate student dropdowns ────────────────────────────────
 async function fetchStudents() {
-  const { data } = await supabase
+  const { data, error } = await fetchAllPages((from, to) => supabase
     .from('profiles')
     .select('id,name,student_id,grade_level')
     .eq('role','STUDENT')
     .or('status.is.null,status.neq.archived')
     .order('name',{ascending:true})
+    .order('id',{ascending:true})
+    .range(from, to), DATA_PAGE_SIZE)
+  if (error) {
+    showToast('Students unavailable', error.message || 'Unable to load student options.', 'error')
+    allStudents = []
+    populateDropdowns()
+    return
+  }
   allStudents = data || []
   populateDropdowns()
 }
@@ -66,39 +77,48 @@ function populateDropdowns() {
 
 // ── Load ──────────────────────────────────────────────────────
 export async function loadGrades() {
+  const printButton = document.getElementById('printGradesBtn')
+  if (printButton) printButton.disabled = true
   const tbody = document.getElementById('gradesTableBody')
   if (tbody) tbody.innerHTML = `<tr><td colspan="8"><div class="loader"><div class="spinner"></div></div></td></tr>`
 
   await fetchStudents()
 
-  const { data, error } = await supabase
-  .from('grades')
-  .select(`
+  const [gradeResult, sectionResult] = await Promise.all([
+    fetchAllPages((from, to) => supabase
+      .from('grades')
+      .select(`
       *,
       profiles:student_id (name, grade_level, section_id)
     `)
-  .order('created_at', { ascending: false })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE),
+    fetchAllPages((from, to) => supabase.from('sections')
+      .select('id,name')
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE),
+  ])
 
-  if (error) {
-    console.warn('grades load:', error.message)
+  if (gradeResult.error) {
+    console.warn('grades load:', gradeResult.error.message)
     allGrades = []
+    showToast('Grades unavailable', gradeResult.error.message || 'Unable to load grade records.', 'error')
   } else {
-    allGrades = data || []
+    allGrades = gradeResult.data || []
   }
 
-  const { data: sections, error: sectionsError } = await supabase
-    .from('sections')
-    .select('id,name')
-    .order('name', { ascending: true })
-  if (sectionsError) {
-    showToast('Section filters unavailable', sectionsError.message, 'error')
+  if (sectionResult.error) {
+    showToast('Section filters unavailable', sectionResult.error.message, 'error')
     allSections = []
   } else {
-    allSections = sections || []
+    allSections = sectionResult.data || []
   }
   populateGradeFilters()
   updateGradeStats()
   applyFilters()
+  if (printButton && !gradeResult.error && !sectionResult.error) printButton.disabled = false
 }
 
 function populateGradeFilters() {
@@ -155,6 +175,38 @@ export function applyFilters() {
   })
   currentPage = 1
   render()
+}
+
+function printFilteredGrades() {
+  const selectedLabel = id => document.getElementById(id)?.selectedOptions?.[0]?.textContent.trim()
+  const rows = filtered.map(grade => {
+    const score = Number(grade.score || 0)
+    return [
+      formatUserName(grade.profiles?.name) || 'Unknown',
+      grade.profiles?.grade_level,
+      allSections.find(section => String(section.id) === String(grade.profiles?.section_id))?.name,
+      grade.subject,
+      grade.quarter,
+      score,
+      letterGrade(score),
+      grade.academic_year,
+    ]
+  })
+  printAccountList({
+    title: 'Grades',
+    columns: ['Student', 'Grade Level', 'Section', 'Subject', 'Quarter', 'Score', 'Letter Grade', 'Academic Year'],
+    rows,
+    filters: [
+      `Search: ${val('gradesSearch') || 'All students'}`,
+      `Grade: ${selectedLabel('gradesGradeFilter') || 'All grades'}`,
+      `Subject: ${selectedLabel('gradeSubjectFilter') || 'All subjects'}`,
+      `Section: ${selectedLabel('gradeSectionFilter') || 'All sections'}`,
+      `Quarter: ${selectedLabel('quarterFilter') || 'All quarters'}`,
+    ],
+  }).catch(error => {
+    console.error('Grades print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The grade records could not be prepared for printing.', 'error')
+  })
 }
 
 // ── Render ────────────────────────────────────────────────────
@@ -390,6 +442,7 @@ export function initGradesSection() {
   document.getElementById('gradeSectionFilter')?.addEventListener('change', applyFilters)
   document.getElementById('quarterFilter')?.addEventListener('change', applyFilters)
   document.getElementById('exportGradesBtn')?.addEventListener('click', exportCSV)
+  document.getElementById('printGradesBtn')?.addEventListener('click', printFilteredGrades)
 
   loadGrades()
 }

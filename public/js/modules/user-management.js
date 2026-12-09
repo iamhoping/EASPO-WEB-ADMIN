@@ -7,6 +7,7 @@ let allUsers = []
 let filteredUsers = []
 let currentPage = 1
 const PER_PAGE = 10
+const DATA_PAGE_SIZE = 1000
 
 const AV_COLORS = ['av-blue', 'av-green', 'av-yellow', 'av-purple', 'av-red', 'av-orange']
 const val = id => (document.getElementById(id)?.value || '').trim()
@@ -66,17 +67,109 @@ function normalizeStatus(status) {
   return (status || 'active').toLowerCase()
 }
 
+async function fetchAllUsers() {
+  const users = []
+  for (let offset = 0; ; offset += DATA_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id,name,email,role,status')
+      .or('status.is.null,status.neq.archived')
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(offset, offset + DATA_PAGE_SIZE - 1)
+
+    if (error) return { data: null, error }
+    users.push(...(data || []))
+    if (!data || data.length < DATA_PAGE_SIZE) return { data: users, error: null }
+  }
+}
+
+async function loadUserManagementPrintBranding() {
+  const { data, error } = await supabase.rpc('get_public_school_branding')
+  if (error) throw error
+  const settings = Object.fromEntries((data || []).map(row => [row.key, row.value]))
+  const fallbackLogo = document.querySelector('[data-school-logo]:not(link), .sidebar-logo')?.src || 'logo.png'
+  return {
+    name: String(settings.school_name || 'Eastern Porac National High School').trim(),
+    address: String(settings.school_address || '').trim(),
+    logo: String(settings.school_logo_url || fallbackLogo).trim(),
+  }
+}
+
+function userManagementPrintFilters() {
+  const query = val('userManagementSearch')
+  const role = document.getElementById('userManagementRoleFilter')?.value || ''
+  const status = document.getElementById('userManagementStatusFilter')?.value || ''
+  const sort = document.getElementById('userManagementSort')?.value || 'asc'
+  return [
+    `Search: ${query || 'All users'}`,
+    `Role: ${role ? roleLabel(role) : 'All roles'}`,
+    `Status: ${status ? status.charAt(0).toUpperCase() + status.slice(1) : 'All statuses'}`,
+    `Sort: ${sort === 'desc' ? 'Name Z-A' : 'Name A-Z'}`,
+  ]
+}
+
+async function printUserManagement() {
+  try {
+    const branding = await loadUserManagementPrintBranding()
+    const printRoot = document.getElementById('userManagementPrintRoot') || document.createElement('main')
+    printRoot.id = 'userManagementPrintRoot'
+    printRoot.className = 'user-management-print-root'
+    if (!printRoot.isConnected) document.body.appendChild(printRoot)
+
+    const generated = new Date().toLocaleString()
+    printRoot.innerHTML = `
+      <header class="user-management-print-header">
+        <img class="user-management-print-logo" src="${escapeHtml(branding.logo)}" alt="School logo">
+        <div class="user-management-print-school"><h1>${escapeHtml(branding.name)}</h1><p>${escapeHtml(branding.address || 'School address not configured')}</p></div>
+      </header>
+      <section class="user-management-print-heading">
+        <h2>User Management</h2>
+        <div class="user-management-print-details">
+          ${userManagementPrintFilters().map(filter => `<p>${escapeHtml(filter)}</p>`).join('')}
+          <p><strong>Total users:</strong> ${filteredUsers.length}</p>
+          <p><strong>Date generated:</strong> ${escapeHtml(generated)}</p>
+        </div>
+      </section>
+      <div class="user-management-print-content">
+        <table>
+          <thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+          <tbody>${filteredUsers.map(user => `
+            <tr>
+              <td>${escapeHtml(formatUserName(user.name) || 'Unnamed User')}</td>
+              <td>${escapeHtml(usernameFor(user))}</td>
+              <td>${escapeHtml(user.email || '—')}</td>
+              <td>${escapeHtml(roleLabel(user.role))}</td>
+              <td>${escapeHtml(normalizeStatus(user.status).replace(/^./, char => char.toUpperCase()))}</td>
+            </tr>
+          `).join('') || '<tr><td colspan="5">No users match the selected filters.</td></tr>'}</tbody>
+        </table>
+      </div>
+      <footer class="user-management-print-footer">
+        <span>${escapeHtml(branding.name)} · Official Report</span>
+        <span>Page <span class="user-management-print-page"></span></span>
+      </footer>`
+    document.body.dataset.printDocument = 'user-management'
+    window.addEventListener('afterprint', () => {
+      if (document.body.dataset.printDocument === 'user-management') delete document.body.dataset.printDocument
+    }, { once: true })
+    window.print()
+  } catch (error) {
+    if (document.body.dataset.printDocument === 'user-management') delete document.body.dataset.printDocument
+    console.error('User management print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The user list could not be prepared for printing.', 'error')
+  }
+}
+
 export async function loadUserManagement() {
+  const printButton = document.getElementById('printUserManagementBtn')
+  if (printButton) printButton.disabled = true
   const tbody = document.getElementById('userManagementTableBody')
   if (tbody) tbody.innerHTML = '<tr><td colspan="6"><div class="loader"><div class="spinner"></div></div></td></tr>'
   setText('userManagementCount', 'Loading...')
   setText('userManagementTotal', 'Loading users...')
 
-  const result = await supabase
-    .from('profiles')
-    .select('id,name,email,role,status')
-    .or('status.is.null,status.neq.archived')
-    .order('name', { ascending: true })
+  const result = await fetchAllUsers()
 
   if (result.error) {
     if (tbody) {
@@ -89,6 +182,7 @@ export async function loadUserManagement() {
   }
 
   allUsers = result.data || []
+  if (printButton) printButton.disabled = false
   applyUserManagementFilters()
 }
 
@@ -166,17 +260,19 @@ function renderUsers() {
         <td data-label="Role"><span class="pill ${rolePill(user.role)}">${escapeHtml(roleLabel(user.role))}</span></td>
         <td data-label="Status"><span class="pill ${status === 'active' ? 'pill-green' : 'pill-grey'}">${escapeHtml(statusLabel)}</span></td>
         <td data-label="Actions">
-          ${document.body.dataset.role === 'WEB_ADMIN' ? `
-            <select class="filter-select" aria-label="Role for ${escapeHtml(name)}" data-user-role="${escapeHtml(user.id)}" ${user.id === window.currentUserId ? 'disabled' : ''}>
-              ${ROLES.map(([role, label]) => `<option value="${role}" ${user.role === role ? 'selected' : ''}>${label}</option>`).join('')}
-            </select>
-            <button class="btn btn-secondary btn-sm" type="button" data-user-action="change-role" data-user-id="${escapeHtml(user.id)}" data-user-name="${escapeHtml(name)}" ${user.id === window.currentUserId ? 'disabled' : ''}>Save Role</button>
-            <button class="btn btn-secondary btn-sm" type="button" onclick="openChangeUserPasswordModal('${escapeHtml(user.id)}')">Reset Password</button>
-            <button class="btn btn-secondary btn-sm" type="button" data-archive-account="${escapeHtml(user.id)}" data-account-role="${escapeHtml(user.role)}" data-account-name="${escapeHtml(name)}" ${user.id === window.currentUserId ? 'disabled' : ''}>Archive</button>
-          ` : ''}
-          ${document.body.dataset.role === 'WEB_ADMIN' && user.id === window.currentUserId
-            ? '<span class="ent-sub">Your role cannot be changed here.</span>'
-            : ''}
+          <div class="user-management-row-actions">
+            ${document.body.dataset.role === 'WEB_ADMIN' ? `
+              <select class="filter-select" aria-label="Role for ${escapeHtml(name)}" data-user-role="${escapeHtml(user.id)}" ${user.id === window.currentUserId ? 'disabled' : ''}>
+                ${ROLES.map(([role, label]) => `<option value="${role}" ${user.role === role ? 'selected' : ''}>${label}</option>`).join('')}
+              </select>
+              <button class="btn btn-secondary btn-sm" type="button" data-user-action="change-role" data-user-id="${escapeHtml(user.id)}" data-user-name="${escapeHtml(name)}" ${user.id === window.currentUserId ? 'disabled' : ''}>Save Role</button>
+              <button class="btn btn-secondary btn-sm" type="button" onclick="openChangeUserPasswordModal('${escapeHtml(user.id)}')">Reset Password</button>
+              <button class="btn btn-secondary btn-sm" type="button" data-archive-account="${escapeHtml(user.id)}" data-account-role="${escapeHtml(user.role)}" data-account-name="${escapeHtml(name)}" ${user.id === window.currentUserId ? 'disabled' : ''}>Archive</button>
+            ` : ''}
+            ${document.body.dataset.role === 'WEB_ADMIN' && user.id === window.currentUserId
+              ? '<span class="ent-sub">Your role cannot be changed here.</span>'
+              : ''}
+          </div>
         </td>
       </tr>
     `
@@ -309,6 +405,7 @@ async function functionErrorMessage(error) {
 }
 
 export function initUserManagementSection() {
+  document.getElementById('printUserManagementBtn')?.addEventListener('click', printUserManagement)
   document.getElementById('userManagementSearch')?.addEventListener('input', applyUserManagementFilters)
   document.getElementById('userManagementRoleFilter')?.addEventListener('change', applyUserManagementFilters)
   document.getElementById('userManagementStatusFilter')?.addEventListener('change', applyUserManagementFilters)

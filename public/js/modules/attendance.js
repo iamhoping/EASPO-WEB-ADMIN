@@ -3,6 +3,8 @@ import { supabase } from '../services/supabaseClient.js'
 import { showToast } from '../ui/toast.js'
 import { formatUserName } from '../utils/name-format.js'
 import { formatTime12Hour } from '../utils/time-format.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountList } from '../utils/account-list-print.js'
 
 let allRecords  = []
 let allStudents = []
@@ -10,6 +12,7 @@ let allSections = []
 let filtered    = []
 let currentPage = 1
 const PER_PAGE  = 15
+const DATA_PAGE_SIZE = 1000
 let currentStats = { total: 0, present: 0, absent: 0 }
 
 const val   = id => (document.getElementById(id)?.value || '').trim()
@@ -31,23 +34,31 @@ const BASE_STATUSES = ['present', 'late', 'absent']
 // ── Fetch students for dropdowns ──────────────────────────────
 async function fetchStudents() {
 	try {
-		const { data, error } = await supabase
+		const { data, error } = await fetchAllPages((from, to) => supabase
 			.from('profiles')
 			.select('id, name, student_id, grade_level, section_id')
 			.eq('role', 'STUDENT')
 			.or('status.is.null,status.neq.archived')
 			.order('name', { ascending: true })
+			.order('id', { ascending: true })
+			.range(from, to), DATA_PAGE_SIZE)
     
 		if (error) {
 			console.error('Error fetching students:', error)
+			showToast('Students unavailable', error.message || 'Unable to load attendance student details.', 'error')
 			allStudents = []
-		} else {
-			allStudents = data || []
+			populateStudentDropdown()
+			return false
 		}
+		allStudents = data || []
 		populateStudentDropdown()
+		return true
 	} catch (error) {
 		console.error('Exception in fetchStudents:', error)
+		showToast('Students unavailable', error.message || 'Unable to load attendance student details.', 'error')
 		allStudents = []
+		populateStudentDropdown()
+		return false
 	}
 }
 
@@ -63,17 +74,24 @@ function populateStudentDropdown() {
 // Fetch and populate section filter
 async function fetchSections() {
 	try {
-		const { data, error } = await supabase.from('sections').select('id,name').order('name', { ascending: true })
+		const { data, error } = await fetchAllPages((from, to) => supabase.from('sections')
+			.select('id,name')
+			.order('name', { ascending: true })
+			.order('id', { ascending: true })
+			.range(from, to), DATA_PAGE_SIZE)
 		if (error) {
 			allSections = []
-			return
+			showToast('Sections unavailable', error.message, 'error')
+			return false
 		}
 		allSections = data || []
 		const el = document.getElementById('attSectionFilter')
-		if (!el) return
-		el.innerHTML = `<option value="">All Sections</option>` + allSections.map(s => `<option value="${s.id}">${s.name}</option>`).join('')
-	} catch (e) {
+		if (el) el.innerHTML = `<option value="">All Sections</option>` + allSections.map(s => `<option value="${s.id}">${s.name}</option>`).join('')
+		return true
+	} catch (error) {
 		allSections = []
+		showToast('Sections unavailable', error.message || 'Unable to load attendance section names.', 'error')
+		return false
 	}
 }
 
@@ -118,26 +136,34 @@ async function fetchAccurateCounts(date) {
 
 // ── Load ──────────────────────────────────────────────────────
 export async function loadAttendance() {
+	const printButton = document.getElementById('printAttendanceBtn')
+	if (printButton) printButton.disabled = true
 	const tbody = document.getElementById('attendanceTableBody')
 	if (tbody) tbody.innerHTML = `<tr><td colspan="7"><div class="loader"><div class="spinner"></div></div></td></tr>`
 
-	await Promise.all([fetchStudents(), fetchSections()])
+	const [studentsLoaded, sectionsLoaded] = await Promise.all([fetchStudents(), fetchSections()])
 	populateStudentDropdown()
 
 	const dateVal = document.getElementById('attendanceDatePicker')?.value || ''
+	let attendanceLoaded = false
 
 	try {
-		let q = supabase
+		const { data: attData, error: attError } = await fetchAllPages((from, to) => {
+			let q = supabase
 			.from('attendance')
 			.select('student_id, attendance_date, status, time_in, time_out')
 			.order('attendance_date', { ascending: false })
-		if (dateVal) q = q.eq('attendance_date', dateVal)
-		const { data: attData, error: attError } = await q
+			.order('student_id', { ascending: true })
+			if (dateVal) q = q.eq('attendance_date', dateVal)
+			return q.range(from, to)
+		}, DATA_PAGE_SIZE)
 
 		if (attError) {
 			console.error('Attendance load error:', attError.message)
 			allRecords = []
+			showToast('Attendance unavailable', attError.message || 'Unable to load attendance records.', 'error')
 		} else {
+			attendanceLoaded = true
 			allRecords = (attData || []).map(rec => {
 				if (rec.attendance_date && !rec.date) rec.date = rec.attendance_date
 				if (rec.time_in && !rec.time) rec.time = rec.time_in
@@ -159,6 +185,8 @@ export async function loadAttendance() {
 	} catch (error) {
 		console.error('Exception in loadAttendance:', error)
 		allRecords = []
+		attendanceLoaded = false
+		showToast('Attendance unavailable', error.message || 'Unable to load attendance records.', 'error')
 	}
 
 	// Fetch accurate DB-backed counts
@@ -175,6 +203,7 @@ export async function loadAttendance() {
 	}
 
 	applyFilters()
+	if (printButton && attendanceLoaded && studentsLoaded && sectionsLoaded) printButton.disabled = false
 }
 
 // ── Get section name from section_id ──────────────────────────
@@ -218,6 +247,45 @@ export function applyFilters() {
 	})
 	currentPage = 1
 	render()
+}
+
+function printFilteredAttendance() {
+	const dateFilter = document.getElementById('attendanceDatePicker')?.value || ''
+	const gradeFilter = document.getElementById('attGradeFilter')
+	const sectionFilter = document.getElementById('attSectionFilter')
+	const statusFilter = document.getElementById('attStatusFilter')
+	const rows = filtered.map(record => {
+		const dateValue = record.attendance_date || record.date
+		const date = dateValue ? new Date(dateValue) : null
+		const dateLabel = date && !Number.isNaN(date.getTime())
+			? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+			: dateValue || '—'
+		const timeValue = record.time || record.time_in || record.time_out || ''
+		return [
+			dateLabel,
+			timeValue ? formatTime12Hour(timeValue) : '—',
+			record.student_name || 'Unknown',
+			record.student_id_code || record.student_id,
+			record.grade_level,
+			record.section_name,
+			String(record.status || 'absent').charAt(0).toUpperCase() + String(record.status || 'absent').slice(1),
+		]
+	})
+	printAccountList({
+		title: 'Attendance',
+		columns: ['Date', 'Time', 'Student', 'Student ID', 'Grade', 'Section', 'Status'],
+		rows,
+		filters: [
+			`Date: ${dateFilter || 'All dates'}`,
+			`Search: ${val('attendanceSearch') || 'All students'}`,
+			`Grade: ${gradeFilter?.selectedOptions?.[0]?.textContent.trim() || 'All grades'}`,
+			`Section: ${sectionFilter?.selectedOptions?.[0]?.textContent.trim() || 'All sections'}`,
+			`Status: ${statusFilter?.selectedOptions?.[0]?.textContent.trim() || 'All status'}`,
+		],
+	}).catch(error => {
+		console.error('Attendance print preparation failed:', error)
+		showToast('Print not ready', error.message || 'The attendance records could not be prepared for printing.', 'error')
+	})
 }
 
 // ── Render ────────────────────────────────────────────────────
@@ -460,6 +528,7 @@ export function initAttendanceSection() {
 	document.getElementById('attSectionFilter')?.addEventListener('change', loadAttendance)
 	document.getElementById('attStatusFilter')?.addEventListener('change', applyFilters)
 	document.getElementById('exportAttendanceBtn')?.addEventListener('click', exportCSV)
+	document.getElementById('printAttendanceBtn')?.addEventListener('click', printFilteredAttendance)
 	document.getElementById('attendanceTableBody')?.addEventListener('click', event => {
 		const choice = event.target.closest('.attendance-status-choice')
 		if (choice) {
@@ -531,7 +600,7 @@ function populateStatusFilter() {
 	const statuses = allRecords.some(record => String(record.status).toLowerCase() === 'excused')
 		? [...BASE_STATUSES, 'excused']
 		: BASE_STATUSES
-	filter.innerHTML = '<option value="">All Statuses</option>' + statuses
+	filter.innerHTML = '<option value="">All Status</option>' + statuses
 		.map(status => `<option value="${status}">${status.charAt(0).toUpperCase() + status.slice(1)}</option>`)
 		.join('')
 	if (statuses.includes(current)) filter.value = current

@@ -2,9 +2,12 @@ import { supabase } from '../services/supabaseClient.js'
 import { showToast } from '../ui/toast.js'
 import { renderPagination } from '../ui/pagination.js'
 import { openSubjectStudentList } from './subject-students.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountList } from '../utils/account-list-print.js'
 
 const GRADE_LEVELS = [7, 8, 9, 10, 11, 12]
 const PER_PAGE = 10
+const DATA_PAGE_SIZE = 1000
 const LINKED_TABLES = [
   { table: 'schedules', label: 'schedules' },
   { table: 'grades', label: 'grade records' },
@@ -31,19 +34,23 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character =>
   "'": '&#39;'
 })[character])
 
+function filteredSubjectRows() {
+  const query = (byId('subjectSearch')?.value || '').trim().toLocaleLowerCase()
+  const grade = byId('subjectGradeFilter')?.value || ''
+  const selectedSubject = byId('subjectFilter')?.value || ''
+  return subjects.filter(subject =>
+    (!query || [subject.code, subject.name].some(value => String(value || '').toLocaleLowerCase().includes(query))) &&
+    (!grade || String(numericGradeLevel(subject.grade_level)) === grade) &&
+    (!selectedSubject || String(subject.id) === selectedSubject)
+  )
+}
+
 function renderSubjects() {
   const tbody = byId('subjectsTableBody')
   const count = byId('subjectsCount')
   if (!tbody) return
 
-  const query = (byId('subjectSearch')?.value || '').trim().toLocaleLowerCase()
-  const grade = byId('subjectGradeFilter')?.value || ''
-  const selectedSubject = byId('subjectFilter')?.value || ''
-  const filteredSubjects = subjects.filter(subject =>
-    (!query || [subject.code, subject.name].some(value => String(value || '').toLocaleLowerCase().includes(query))) &&
-    (!grade || String(numericGradeLevel(subject.grade_level)) === grade) &&
-    (!selectedSubject || String(subject.id) === selectedSubject)
-  )
+  const filteredSubjects = filteredSubjectRows()
 
   if (!filteredSubjects.length) {
     tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-title">No subjects found</div><div class="empty-sub">Adjust your search or filters to see more subjects.</div></div></td></tr>'
@@ -93,14 +100,18 @@ function populateSubjectFilter() {
 }
 
 export async function loadSubjects() {
+  const printButton = byId('printSubjectsBtn')
+  if (printButton) printButton.disabled = true
   const tbody = byId('subjectsTableBody')
   if (tbody) tbody.innerHTML = '<tr><td colspan="5"><div class="loader"><div class="spinner"></div></div></td></tr>'
 
-  const { data, error } = await supabase
+  const { data, error } = await fetchAllPages((from, to) => supabase
     .from('subjects')
     .select('id,code,name,grade_level,units')
     .order('grade_level', { ascending: true })
     .order('code', { ascending: true })
+    .order('id', { ascending: true })
+    .range(from, to), DATA_PAGE_SIZE)
 
   if (error) {
     subjects = []
@@ -114,6 +125,31 @@ export async function loadSubjects() {
   populateSubjectFilter()
   currentPage = 1
   renderSubjects()
+  if (printButton) printButton.disabled = false
+}
+
+function printSubjects() {
+  const selectedLabel = id => byId(id)?.selectedOptions?.[0]?.textContent.trim()
+  const filters = [
+    `Search: ${(byId('subjectSearch')?.value || '').trim() || 'All subjects'}`,
+    `Grade: ${selectedLabel('subjectGradeFilter') || 'All grades'}`,
+    `Subject: ${selectedLabel('subjectFilter') || 'All subjects'}`,
+  ]
+  const rows = filteredSubjectRows().map(subject => [
+    subject.code,
+    subject.name,
+    formatGradeLevel(subject.grade_level),
+    subject.units,
+  ])
+  printAccountList({
+    title: 'Subjects',
+    columns: ['Subject Code', 'Subject Name', 'Grade Level', 'Units'],
+    rows,
+    filters,
+  }).catch(error => {
+    console.error('Subjects print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The subjects list could not be prepared for printing.', 'error')
+  })
 }
 
 function openSubjectModal(subject = null) {
@@ -226,6 +262,7 @@ async function deleteSubject(subject) {
 }
 
 export function initSubjectsSection() {
+  byId('printSubjectsBtn')?.addEventListener('click', printSubjects)
   byId('addSubjectBtn')?.addEventListener('click', () => openSubjectModal())
   for (const id of ['subjectSearch', 'subjectGradeFilter', 'subjectFilter']) {
     byId(id)?.addEventListener(id === 'subjectSearch' ? 'input' : 'change', () => {

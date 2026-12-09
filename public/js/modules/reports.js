@@ -969,8 +969,13 @@ async function preparePrintableReport() {
 async function printCurrentReport() {
   try {
     await preparePrintableReport()
+    document.body.dataset.printDocument = 'reports'
+    window.addEventListener('afterprint', () => {
+      if (document.body.dataset.printDocument === 'reports') delete document.body.dataset.printDocument
+    }, { once: true })
     window.print()
   } catch (error) {
+    if (document.body.dataset.printDocument === 'reports') delete document.body.dataset.printDocument
     console.error('Report print preparation failed:', error)
     showToast('Report not ready', error.message || 'The printable report could not be prepared.', 'error')
   }
@@ -1038,9 +1043,13 @@ function injectReportStyles() {
     .reports-nav-btn{width:100%;border:0;background:transparent;color:var(--text2);padding:10px 12px;border-radius:6px;text-align:left;font-weight:650;cursor:pointer}
     .reports-nav-btn:hover,.reports-nav-btn.active{background:var(--primary-dim);color:var(--primary)}
     .reports-main{min-width:0}
-    .report-filters-panel{margin-bottom:20px}
-    .reports-filter-grid{display:grid;grid-template-columns:repeat(6,minmax(130px,1fr)) auto;gap:12px;align-items:end}
-    .reports-filter-grid label span{display:block;font-size:12px;color:var(--text2);font-weight:700;margin-bottom:6px}
+    .report-filters-panel{margin-bottom:20px;padding:20px}
+    .reports-filter-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:end}
+    .reports-filter-grid label{display:flex;flex-direction:column;gap:6px;min-width:0}
+    .reports-filter-grid label:first-child{grid-column:span 2}
+    .reports-filter-grid label span{display:block;font-size:12px;color:var(--text2);font-weight:700}
+    .reports-filter-grid input,.reports-filter-grid select{width:100%;min-width:0;box-sizing:border-box}
+    .reports-filter-grid>button{grid-column:1/-1;justify-self:end;min-height:36px}
     .report-section-title{margin:6px 0 16px}
     .report-section-title h3{font-size:1.15rem;margin:0;color:var(--text)}
     .report-section-title p{margin:4px 0 0;color:var(--text2);font-size:.9rem}
@@ -1058,15 +1067,15 @@ function injectReportStyles() {
     .report-loading{text-align:center;padding:32px;color:var(--text2)}
     .filter-select{padding:6px 8px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);font-size:14px}
     @media (max-width:1100px){.reports-layout{grid-template-columns:1fr}.reports-nav{position:static;display:grid;grid-template-columns:repeat(2,1fr)}.reports-nav-title{grid-column:1/-1}.reports-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-    @media (max-width:640px){.reports-nav,.reports-filter-grid,.report-export-grid{grid-template-columns:1fr}.reports-layout{gap:14px}}
+    @media (max-width:640px){.reports-nav,.reports-filter-grid,.report-export-grid{grid-template-columns:1fr}.reports-layout{gap:14px}.report-filters-panel{padding:16px}.reports-filter-grid label:first-child{grid-column:auto}.reports-filter-grid>button{width:100%;justify-self:stretch}}
     .report-print-root{display:none}
     @media print{
       @page{size:auto;margin:16mm 12mm 20mm}
       @page reportLandscape{size:landscape;margin:12mm 12mm 18mm}
-      body *{visibility:hidden!important}
-      #reportPrintRoot,#reportPrintRoot *{visibility:visible!important}
-      body>:not(#reportPrintRoot):not(#subjectStudentsPrintRoot){display:none!important}
-      #reportPrintRoot{display:block!important;position:relative;width:100%;padding-bottom:10mm;background:#fff;color:#111827;font:10pt/1.4 Arial,sans-serif}
+      body[data-print-document="reports"] *{visibility:hidden!important}
+      body[data-print-document="reports"] #reportPrintRoot,body[data-print-document="reports"] #reportPrintRoot *{visibility:visible!important}
+      body[data-print-document="reports"]>:not(#reportPrintRoot){display:none!important}
+      body[data-print-document="reports"] #reportPrintRoot{display:block!important;position:relative;width:100%;padding-bottom:10mm;background:#fff;color:#111827;font:10pt/1.4 Arial,sans-serif}
       #reportPrintRoot.report-print-landscape{page:reportLandscape}
       .report-print-header{display:flex;align-items:center;gap:18px;border-bottom:2px solid #1e3a5f;padding:0 0 12px;margin-bottom:18px}
       .report-print-logo{width:72px;height:72px;object-fit:contain}

@@ -2,8 +2,11 @@ import { supabase } from '../services/supabaseClient.js'
 import { showToast } from '../ui/toast.js'
 import { renderPagination } from '../ui/pagination.js'
 import { formatUserName } from '../utils/name-format.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountList } from '../utils/account-list-print.js'
 
 const PER_PAGE = 10
+const DATA_PAGE_SIZE = 1000
 const ROLE_LABELS = {
   WEB_ADMIN: 'Web Admin',
   SCHOOL_ADMIN: 'School Administration',
@@ -56,14 +59,18 @@ async function getRequestErrorMessage(error, fallback) {
 }
 
 export async function loadArchivedAccounts() {
+  const printButton = document.getElementById('printArchivedAccountsBtn')
+  if (printButton) printButton.disabled = true
   const tbody = document.getElementById('archiveAccountsTableBody')
   if (tbody) tbody.innerHTML = '<tr><td colspan="8"><div class="loader"><div class="spinner"></div></div></td></tr>'
-  const { data, error } = await supabase
+  const { data, error } = await fetchAllPages((from, to) => supabase
     .from('profiles')
     .select('id,name,email,role,student_id,teacher_id,grade_level,department,archive_reason,archived_at,archived_by,archived_by_name,archived_section_id')
     .eq('status', 'archived')
     .in('role', ACCOUNT_ROLES)
     .order('archived_at', { ascending: false })
+    .order('id', { ascending: true })
+    .range(from, to), DATA_PAGE_SIZE)
 
   if (error) {
     if (tbody) tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><div class="empty-title">Could not load archived accounts</div><div class="empty-sub">${escapeHtml(error.message)}</div></div></td></tr>`
@@ -83,6 +90,7 @@ export async function loadArchivedAccounts() {
     else archivedSectionNames = new Map((sections || []).map(section => [String(section.id), section.name]))
   }
   filterArchivedAccounts()
+  if (printButton) printButton.disabled = false
 }
 
 function filterArchivedAccounts() {
@@ -139,6 +147,33 @@ function renderArchivedAccounts() {
   renderPagination('archiveAccountsPagination', currentPage, pages, page => {
     currentPage = page
     renderArchivedAccounts()
+  })
+}
+
+function printArchivedAccounts() {
+  const roleFilter = document.getElementById('archiveRoleFilter')
+  const filters = [
+    `Search: ${(document.getElementById('archiveSearch')?.value || '').trim() || 'All archived accounts'}`,
+    `Account type: ${roleFilter?.selectedOptions?.[0]?.textContent.trim() || 'All account types'}`,
+  ]
+  const rows = filteredAccounts.map(account => [
+    formatUserName(account.name) || 'Unnamed account',
+    account.email,
+    ROLE_LABELS[account.role] || account.role,
+    account.student_id || account.teacher_id || account.id,
+    account.role === 'STUDENT' ? account.grade_level : account.department,
+    archivedSectionNames.get(String(account.archived_section_id)) || account.archived_section_id,
+    formatDate(account.archived_at),
+    account.archived_by_name || (account.archived_by ? account.archived_by.slice(0, 8) : '—'),
+  ])
+  printAccountList({
+    title: 'Archived Accounts',
+    columns: ['Account', 'Email', 'Type', 'Account ID', 'Grade / Department', 'Section', 'Archive Date', 'Archived By'],
+    rows,
+    filters,
+  }).catch(error => {
+    console.error('Archived accounts print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The archived accounts list could not be prepared for printing.', 'error')
   })
 }
 
@@ -254,6 +289,7 @@ async function refreshActiveAccountList(role) {
 }
 
 export function initArchiveSection() {
+  document.getElementById('printArchivedAccountsBtn')?.addEventListener('click', printArchivedAccounts)
   document.getElementById('archiveSearch')?.addEventListener('input', filterArchivedAccounts)
   document.getElementById('archiveRoleFilter')?.addEventListener('change', filterArchivedAccounts)
   document.getElementById('archiveAccountForm')?.addEventListener('submit', submitArchive)

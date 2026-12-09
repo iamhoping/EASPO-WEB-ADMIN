@@ -185,13 +185,8 @@
 
             <div class="chart-card dashboard-chart-card">
               <div class="chart-header"><h3>Students by Grade Level</h3></div>
-              <div class="chart-body">
-                <div class="table-wrap dashboard-grade-table-wrap hidden" id="dashboardGradeTableWrap">
-                  <table class="dashboard-grade-table" aria-label="Total students by grade level">
-                    <thead><tr><th scope="col">Grade Level</th><th scope="col">Total Students</th></tr></thead>
-                    <tbody id="dashboardGradeTableBody"></tbody>
-                  </table>
-                </div>
+              <div class="chart-body dashboard-grade-chart-body">
+                <canvas id="dashboardGradeChart" role="img" aria-label="Number of students in each grade level"></canvas>
                 <p class="dashboard-chart-empty hidden" id="dashboardGradeEmpty" role="status"></p>
               </div>
             </div>
@@ -204,6 +199,7 @@
         <div class="page-header">
           <div class="page-header-actions">
             <button class="btn btn-secondary" id="exportStudentsBtn">⬇ Export</button>
+            <button class="btn btn-secondary" id="printStudentsBtn" type="button" disabled title="Print all students or the current filtered results">🖨 Print</button>
             <button class="btn btn-secondary" type="button" data-section="archiveAccounts">View Archived</button>
             <button class="btn btn-primary" id="addStudentBtn">+ Add Student</button>
           </div>
@@ -223,7 +219,7 @@
               </select>
               <select class="filter-select" id="studentSectionFilter"><option value="">All Sections</option></select>
               <select class="filter-select" id="statusFilter">
-                <option value="">All Statuses</option>
+                <option value="">All Status</option>
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
               </select>
@@ -252,7 +248,7 @@
               <thead>
                 <tr>
                   <th>LRN Number</th>
-                  <th>Student Name</th>
+                  <th>Name</th>
                   <th>Grade Level</th>
                   <th>Section</th>
                   <th>Gender</th>
@@ -279,7 +275,7 @@
       <section id="archiveAccountsSection" class="hidden">
         <div class="page-header">
           <div class="page-header-actions">
-            <span class="page-header-subtitle">Archived accounts retain their profiles and historical records.</span>
+            <button class="btn btn-secondary" id="printArchivedAccountsBtn" type="button" disabled title="Print all archived accounts or the current filtered results">🖨 Print</button>
           </div>
         </div>
         <div class="panel">
@@ -330,6 +326,7 @@
       <section id="subjectsSection" class="hidden">
         <div class="page-header subjects-page-header">
           <div class="page-header-actions">
+            <button class="btn btn-secondary" id="printSubjectsBtn" type="button" disabled title="Print all subjects or the current filtered results">🖨 Print</button>
             <button class="btn btn-primary" id="addSubjectBtn" type="button">+ Add Subject</button>
           </div>
         </div>
@@ -384,6 +381,7 @@
         <div id="sectionsListView">
           <div class="page-header">
             <div class="page-header-actions">
+              <button class="btn btn-secondary" id="printSectionsBtn" type="button" disabled title="Print all sections or the current filtered results">🖨 Print</button>
               <button class="btn btn-primary" id="addSectionBtn" type="button">+ Add Section</button>
             </div>
           </div>
@@ -436,16 +434,50 @@
             </div>
             <div class="panel-actions">
               <button class="btn btn-secondary btn-sm" id="backToSectionsBtn" type="button">Back to Sections</button>
-              <button class="btn btn-primary btn-sm" id="addStudentToSectionBtn" type="button">+ Add Student</button>
             </div>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Student Name</th><th>LRN Number</th><th>Email</th><th>Grade Level</th><th>Status</th><th>Actions</th></tr></thead>
-              <tbody id="sectionStudentsTableBody">
-                <tr><td colspan="5"><div class="loader"><div class="spinner"></div></div></td></tr>
-              </tbody>
-            </table>
+          <div class="section-detail-tabs" aria-label="Section details">
+            <button class="btn btn-primary btn-sm" id="sectionStudentsTab" type="button" aria-pressed="true">Manage Students</button>
+            <button class="btn btn-secondary btn-sm" id="sectionSubjectsTab" type="button" aria-pressed="false">Subjects</button>
+          </div>
+          <div id="sectionStudentsView">
+            <div class="toolbar">
+              <div class="toolbar-left">
+                <div class="search-box">
+                  <input id="sectionAssignedStudentSearch" type="search" placeholder="Search name, LRN, or email..." aria-label="Search students in this section" />
+                </div>
+              </div>
+              <div class="toolbar-right">
+                <button class="btn btn-secondary btn-sm" id="printSectionStudentsBtn" type="button" disabled title="Print all students in this section or the current search results">🖨 Print</button>
+                <button class="btn btn-primary btn-sm" id="addStudentToSectionBtn" type="button">+ Add Student</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Student Name</th><th>LRN Number</th><th>Email</th><th>Grade Level</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody id="sectionStudentsTableBody">
+                  <tr><td colspan="6"><div class="loader"><div class="spinner"></div></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div id="sectionSubjectsView" class="hidden">
+            <div class="toolbar">
+              <div class="toolbar-right">
+                <button class="btn btn-secondary btn-sm" id="printSectionSubjectsBtn" type="button" disabled title="Print all subjects assigned to this section">🖨 Print Subjects</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Subject Code</th><th>Subject Name</th><th>Grade Level</th><th>Units</th><th>Scheduled Classes</th></tr></thead>
+                <tbody id="sectionSubjectsTableBody">
+                  <tr><td colspan="5"><div class="loader"><div class="spinner"></div></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-footer">
+              <span class="table-count" id="sectionSubjectsCount">Loading subjects...</span>
+            </div>
           </div>
         </div>
       </section>
@@ -455,6 +487,7 @@
         <div class="page-header">
           <div class="page-header-actions">
             <span class="user-management-count" id="userManagementTotal">Loading users...</span>
+            <button class="btn btn-secondary" id="printUserManagementBtn" type="button" title="Print all users or the current filtered results" disabled>🖨 Print</button>
           </div>
         </div>
 
@@ -477,7 +510,7 @@
                 <option value="SCANNER">Scanner</option>
               </select>
               <select class="filter-select" id="userManagementStatusFilter">
-                <option value="">All Statuses</option>
+                <option value="">All Status</option>
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
               </select>
@@ -517,6 +550,7 @@
         <div class="page-header">
           <div class="page-header-actions">
             <button class="btn btn-secondary" id="exportTeachersBtn">⬇ Export</button>
+            <button class="btn btn-secondary" id="printTeachersBtn" type="button" disabled title="Print all teachers or the current filtered results">🖨 Print</button>
             <button class="btn btn-secondary" type="button" data-section="archiveAccounts">View Archived</button>
             <button class="btn btn-primary" id="addTeacherBtn">+ Add Teacher</button>
           </div>
@@ -532,7 +566,7 @@
             </div>
             <div class="toolbar-right">
               <select id="TeacherstatusFilter" class="filter-select">
-                  <option value="">All Assignment Statuses</option>
+                  <option value="">All Status</option>
                   <option value="assigned">Assigned</option>
                   <option value="unassigned">Unassigned</option>
               </select>
@@ -544,8 +578,8 @@
               <thead>
                 <tr>
                   <th class="cb-cell"><input type="checkbox" /></th>
-                  <th>Teacher</th>
                   <th>Teacher ID</th>
+                  <th>Name</th>
                   <th>Contact</th>
                   <th>Status</th>
                   <th>Actions</th>
@@ -569,6 +603,7 @@
         <div class="page-header">
           <div class="page-header-actions">
             <button class="btn btn-secondary" id="exportParentsBtn">⬇ Export</button>
+            <button class="btn btn-secondary" id="printParentsBtn" type="button" disabled title="Print all parents or the current filtered results">🖨 Print</button>
             <button class="btn btn-secondary" type="button" data-section="archiveAccounts">View Archived</button>
             <button class="btn btn-primary" id="addParentBtn">+ Add Parent</button>
           </div>
@@ -598,7 +633,8 @@
               <thead>
                 <tr>
                   <th class="cb-cell"><input type="checkbox" /></th>
-                  <th>Parent / Guardian</th>
+                  <th>Parent ID</th>
+                  <th>Name</th>
                   <th>address</th>
                   <th>Relation</th>
                   <th>Contact</th>
@@ -608,7 +644,7 @@
                 </tr>
               </thead>
               <tbody id="parentsTableBody">
-                <tr><td colspan="8"><div class="loader"><div class="spinner"></div></div></td></tr>
+                <tr><td colspan="9"><div class="loader"><div class="spinner"></div></div></td></tr>
               </tbody>
             </table>
           </div>
@@ -624,6 +660,7 @@
       <section id="schedulesSection" class="hidden">
         <div class="page-header">
           <div class="page-header-actions">
+            <button class="btn btn-secondary" id="printSchedulesBtn" type="button" disabled title="Print all schedules or the current filtered results">🖨 Print</button>
             <button class="btn btn-primary" id="addScheduleBtn">+ Add Schedule</button>
           </div>
         </div>
@@ -679,6 +716,7 @@
         <div class="page-header">
           <div class="page-header-actions">
             <button class="btn btn-secondary" id="exportAttendanceBtn">⬇ Export</button>
+            <button class="btn btn-secondary" id="printAttendanceBtn" type="button" disabled title="Print all attendance records or the current filtered results">🖨 Print</button>
             <button class="btn btn-primary" id="manualEntryBtn">+ Manual Entry</button>
           </div>
         </div>
@@ -693,7 +731,7 @@
             </div>
             <div class="toolbar-right">
               <select class="filter-select" id="attGradeFilter">
-                <option value="">All Classes</option>
+                <option value="">All Grades</option>
                 <option value="7">Grade 7</option>
                 <option value="8">Grade 8</option>
                 <option value="9">Grade 9</option>
@@ -702,7 +740,7 @@
                 <option value="12">Grade 12</option>
               </select>
               <select class="filter-select" id="attStatusFilter">
-                <option value="">All Statuses</option>
+                <option value="">All Status</option>
                 <option value="present">Present</option>
                 <option value="absent">Absent</option>
               </select>
@@ -740,6 +778,7 @@
         <div class="page-header">
           <div class="page-header-actions">
             <button class="btn btn-secondary" id="exportGradesBtn">⬇ Export</button>
+            <button class="btn btn-secondary" id="printGradesBtn" type="button" disabled title="Print all grade records or the current filtered results">🖨 Print</button>
           </div>
         </div>
 
@@ -970,10 +1009,12 @@
               <option value="">All actions</option>
               <option value="account_created">Account created</option><option value="account_updated">Account updated</option>
               <option value="account_deactivated">Account deactivated</option><option value="account_reactivated">Account reactivated</option>
+              <option value="account_archived">Account archived</option><option value="account_restored">Account restored</option>
               <option value="account_deleted">Account deleted</option><option value="role_changed">Role changed</option>
               <option value="grade_created">Grade created</option><option value="grade_changed">Grade changed</option>
               <option value="grade_deleted">Grade deleted</option><option value="attendance_recorded">Attendance recorded</option>
-              <option value="attendance_corrected">Attendance corrected</option><option value="attendance_auto_marked_absent">Auto-marked absent</option>
+              <option value="attendance_corrected">Attendance corrected</option><option value="attendance_deleted">Attendance deleted</option>
+              <option value="attendance_auto_marked_absent">Auto-marked absent</option>
               <option value="schedule_created">Schedule created</option><option value="schedule_changed">Schedule changed</option>
               <option value="schedule_deleted">Schedule deleted</option><option value="system_setting_changed">System setting changed</option>
               <option value="password_reset">Password reset</option>
@@ -1322,8 +1363,18 @@
         </div>
         <div class="form-group">
           <label class="form-label">Password <span class="req">*</span></label>
-          <input id="studentPassword" class="form-input" type="password" required />
+          <div class="password-input-control">
+            <input id="studentPassword" class="form-input" type="password" autocomplete="new-password" required />
+            <button class="btn btn-secondary btn-sm password-visibility-toggle" type="button" data-account-password-toggle="studentPassword" data-password-description="password" aria-controls="studentPassword" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
           <span class="form-hint">Student will use this to log in to the portal</span>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Confirm Password <span class="req">*</span></label>
+          <div class="password-input-control">
+            <input id="studentPasswordConfirm" class="form-input" type="password" autocomplete="new-password" required />
+            <button class="btn btn-secondary btn-sm password-visibility-toggle" type="button" data-account-password-toggle="studentPasswordConfirm" data-password-description="password confirmation" aria-controls="studentPasswordConfirm" aria-label="Show password confirmation" aria-pressed="false">Show</button>
+          </div>
         </div>
         <div class="form-divider">Personal Information</div>
         <div class="form-2col">
@@ -1446,7 +1497,10 @@
   <div class="modal-box x-wide">
     <div class="modal-head">
       <h2 id="studentProfileHeading">Student Profile</h2>
-      <button class="modal-close" type="button" aria-label="Close student profile" onclick="closeModal('studentProfileModal')">&times;</button>
+      <div class="student-profile-modal-actions">
+        <button class="btn btn-secondary btn-sm" id="printStudentProfileBtn" type="button" disabled>Print Profile</button>
+        <button class="modal-close" type="button" aria-label="Close student profile" onclick="closeModal('studentProfileModal')">&times;</button>
+      </div>
     </div>
     <div class="modal-body student-profile-body" id="studentProfileBody" aria-live="polite"></div>
   </div>
@@ -1473,7 +1527,17 @@
         </div>
         <div class="form-group">
           <label class="form-label">Password <span class="req">*</span></label>
-          <input id="teacherPassword" class="form-input" type="password" required />
+          <div class="password-input-control">
+            <input id="teacherPassword" class="form-input" type="password" autocomplete="new-password" required />
+            <button class="btn btn-secondary btn-sm password-visibility-toggle" type="button" data-account-password-toggle="teacherPassword" data-password-description="password" aria-controls="teacherPassword" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Confirm Password <span class="req">*</span></label>
+          <div class="password-input-control">
+            <input id="teacherPasswordConfirm" class="form-input" type="password" autocomplete="new-password" required />
+            <button class="btn btn-secondary btn-sm password-visibility-toggle" type="button" data-account-password-toggle="teacherPasswordConfirm" data-password-description="password confirmation" aria-controls="teacherPasswordConfirm" aria-label="Show password confirmation" aria-pressed="false">Show</button>
+          </div>
         </div>
         <div class="form-group">
           <label class="form-label">Teacher ID <span class="req">*</span></label>
@@ -1592,17 +1656,25 @@
         </div>
         <div class="form-group">
           <label class="form-label">Password <span class="req">*</span></label>
-          <input id="parentPassword" class="form-input" type="password" required />
+          <div class="password-input-control">
+            <input id="parentPassword" class="form-input" type="password" autocomplete="new-password" required />
+            <button class="btn btn-secondary btn-sm password-visibility-toggle" type="button" data-account-password-toggle="parentPassword" data-password-description="password" aria-controls="parentPassword" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
         </div>
-        <!--
         <div class="form-group">
-          <label class="form-label">Parent ID</label>
+          <label class="form-label">Confirm Password <span class="req">*</span></label>
+          <div class="password-input-control">
+            <input id="parentPasswordConfirm" class="form-input" type="password" autocomplete="new-password" required />
+            <button class="btn btn-secondary btn-sm password-visibility-toggle" type="button" data-account-password-toggle="parentPasswordConfirm" data-password-description="password confirmation" aria-controls="parentPasswordConfirm" aria-label="Show password confirmation" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Parent ID <span class="req">*</span></label>
           <div class="input-row">
-            <input id="parentId" class="form-input" type="text" placeholder="Auto-generated" readonly />
+            <input id="parentId" name="parent_id" class="form-input" type="text" maxlength="20" placeholder="Auto-generated" readonly required />
             <button type="button" class="btn btn-secondary btn-sm" onclick="generateParentId()">Generate</button>
           </div>
         </div>
-        -->
         <div class="form-group">
             <label class="form-label">Contact Number</label>
             <input id="parentContact" class="form-input" type="tel" placeholder="09XX XXX XXXX" />
@@ -1610,10 +1682,6 @@
         <div class="form-group">
           <label class="form-label">Address</label>
           <input id="parentAddress" class="form-input" type="text" placeholder="Home address" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Linked Student</label>
-          <select id="parentLinkedStudent" class="form-select"><option value="">None / Unlinked</option></select>
         </div>
       </form>
     </div>
@@ -1636,7 +1704,7 @@
         <input type="hidden" id="editParentId" />
         <div class="form-2col">
           <div class="form-group">
-            <label class="form-label">Parent/Guardian Name (Last, First) <span class="req">*</span></label>
+            <label class="form-label">Name (Last, First) <span class="req">*</span></label>
             <input id="editParentName" class="form-input" type="text" required />
           </div>
           <div class="form-group">
@@ -1662,10 +1730,6 @@
         <div class="form-group">
           <label class="form-label">Address</label>
           <input id="editParentAddress" class="form-input" type="text" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Linked Student</label>
-          <select id="editParentLinkedStudent" class="form-select"><option value="">None / Unlinked</option></select>
         </div>
       </form>
     </div>

@@ -2,14 +2,19 @@ import { supabase } from '../services/supabaseClient.js'
 import { showToast } from '../ui/toast.js'
 import { renderPagination } from '../ui/pagination.js'
 import { formatUserName } from '../utils/name-format.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountList } from '../utils/account-list-print.js'
 
 const GRADE_LEVELS = [7, 8, 9, 10, 11, 12]
 const PER_PAGE = 10
+const DATA_PAGE_SIZE = 1000
 
 let sections = []
 let visibleSections = []
 let sectionStudentCounts = new Map()
 let assignedStudents = []
+let assignedSubjects = []
+let sectionSubjectsError = ''
 let eligibleStudents = []
 let selectedSection = null
 let editingSectionId = null
@@ -70,7 +75,7 @@ function renderSections() {
       <td>
         <div class="row-acts">
           <button class="act-btn" type="button" title="Edit" aria-label="Edit ${escapeHtml(section.name)}" data-section-action="edit" data-section-id="${escapeHtml(section.id)}">✏️</button>
-          <button class="btn btn-secondary btn-sm" type="button" data-section-action="manage" data-section-id="${escapeHtml(section.id)}">Manage Students</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-section-action="manage" data-section-id="${escapeHtml(section.id)}">View</button>
           <button class="act-btn danger" type="button" title="Delete" aria-label="Delete ${escapeHtml(section.name)}" data-section-action="delete" data-section-id="${escapeHtml(section.id)}">🗑</button>
         </div>
       </td>
@@ -105,7 +110,13 @@ function renderAssignedStudents() {
     return
   }
 
-  tbody.innerHTML = assignedStudents.map(student => `
+  const students = filteredAssignedStudents()
+  if (!students.length) {
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-title">No matching students</div><div class="empty-sub">Adjust the search to see students in this section.</div></div></td></tr>'
+    return
+  }
+
+  tbody.innerHTML = students.map(student => `
     <tr>
       <td>${escapeHtml(formatUserName(student.name) || '—')}</td>
       <td>${escapeHtml(student.student_id || '—')}</td>
@@ -117,6 +128,56 @@ function renderAssignedStudents() {
       </td>
     </tr>
   `).join('')
+}
+
+function renderSectionSubjects() {
+  const tbody = byId('sectionSubjectsTableBody')
+  if (!tbody) return
+
+  if (sectionSubjectsError) {
+    tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state"><div class="empty-title">Could not load section subjects</div><div class="empty-sub">${escapeHtml(sectionSubjectsError)}</div></div></td></tr>`
+    byId('sectionSubjectsCount').textContent = 'Unable to load subjects'
+    return
+  }
+  if (!assignedSubjects.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><div class="empty-title">No subjects assigned</div><div class="empty-sub">Subjects will appear when they are added to this section’s schedules.</div></div></td></tr>'
+    byId('sectionSubjectsCount').textContent = '0 subjects'
+    return
+  }
+
+  tbody.innerHTML = assignedSubjects.map(subject => `
+    <tr>
+      <td><code>${escapeHtml(subject.code || '—')}</code></td>
+      <td>${escapeHtml(subject.name)}</td>
+      <td>${escapeHtml(gradeLabel(subject.grade_level))}</td>
+      <td>${escapeHtml(subject.units ?? '—')}</td>
+      <td>${escapeHtml(subject.scheduleCount)}</td>
+    </tr>
+  `).join('')
+  byId('sectionSubjectsCount').textContent = `${assignedSubjects.length} assigned subject${assignedSubjects.length === 1 ? '' : 's'}`
+}
+
+function setSectionDetailView(view) {
+  const showStudents = view === 'students'
+  byId('sectionStudentsView')?.classList.toggle('hidden', !showStudents)
+  byId('sectionSubjectsView')?.classList.toggle('hidden', showStudents)
+
+  const studentsTab = byId('sectionStudentsTab')
+  const subjectsTab = byId('sectionSubjectsTab')
+  for (const [button, selected] of [[studentsTab, showStudents], [subjectsTab, !showStudents]]) {
+    if (!button) continue
+    button.setAttribute('aria-pressed', String(selected))
+    button.classList.toggle('btn-primary', selected)
+    button.classList.toggle('btn-secondary', !selected)
+  }
+}
+
+function filteredAssignedStudents() {
+  const query = (byId('sectionAssignedStudentSearch')?.value || '').trim().toLocaleLowerCase()
+  return assignedStudents.filter(student =>
+    !query || [formatUserName(student.name), student.student_id, student.email]
+      .some(value => String(value || '').toLocaleLowerCase().includes(query))
+  )
 }
 
 function renderEligibleStudents() {
@@ -145,12 +206,22 @@ function renderEligibleStudents() {
 }
 
 async function loadSections() {
+  const printButton = byId('printSectionsBtn')
+  if (printButton) printButton.disabled = true
   const tbody = byId('sectionsTableBody')
   if (tbody) tbody.innerHTML = '<tr><td colspan="4"><div class="loader"><div class="spinner"></div></div></td></tr>'
 
   const [sectionResult, studentResult] = await Promise.all([
-    supabase.from('sections').select('id,name,grade_level').order('grade_level', { ascending: true }).order('name', { ascending: true }),
-    supabase.from('profiles').select('section_id').eq('role', 'STUDENT').or('status.is.null,status.neq.archived').not('section_id', 'is', null)
+    fetchAllPages((from, to) => supabase.from('sections').select('id,name,grade_level')
+      .order('grade_level', { ascending: true })
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE),
+    fetchAllPages((from, to) => supabase.from('profiles').select('section_id')
+      .eq('role', 'STUDENT')
+      .or('status.is.null,status.neq.archived')
+      .not('section_id', 'is', null)
+      .range(from, to), DATA_PAGE_SIZE)
   ])
 
   if (sectionResult.error) {
@@ -179,9 +250,33 @@ async function loadSections() {
   if (selectedSection) {
     selectedSection = sections.find(section => String(section.id) === String(selectedSection.id)) || null
     if (selectedSection && !byId('sectionStudentsPanel')?.classList.contains('hidden')) {
-      await loadAssignedStudents()
+      await Promise.all([loadAssignedStudents(), loadAssignedSubjects()])
     }
   }
+  if (printButton) printButton.disabled = false
+}
+
+function printSections() {
+  const selectedLabel = id => byId(id)?.selectedOptions?.[0]?.textContent.trim()
+  const filters = [
+    `Search: ${(byId('sectionSearch')?.value || '').trim() || 'All sections'}`,
+    `Grade: ${selectedLabel('sectionGradeFilter') || 'All grades'}`,
+    `Section: ${selectedLabel('sectionFilter') || 'All sections'}`,
+  ]
+  const rows = filteredSectionRows().map(section => [
+    section.name,
+    gradeLabel(section.grade_level),
+    sectionStudentCounts.has(String(section.id)) ? sectionStudentCounts.get(String(section.id)) : '—',
+  ])
+  printAccountList({
+    title: 'Sections',
+    columns: ['Section Name', 'Grade Level', 'Number of Students'],
+    rows,
+    filters,
+  }).catch(error => {
+    console.error('Sections print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The sections list could not be prepared for printing.', 'error')
+  })
 }
 
 function openSectionForm(section = null) {
@@ -306,27 +401,122 @@ async function deleteSection(section) {
   }
 }
 
-async function openSectionStudents(section) {
+async function openSectionDetails(section) {
   selectedSection = section
+  byId('sectionAssignedStudentSearch').value = ''
   byId('sectionsListView').classList.add('hidden')
   byId('sectionStudentsPanel').classList.remove('hidden')
   byId('sectionDetailName').textContent = section.name || 'Section'
   byId('sectionDetailGrade').textContent = `Grade Level: ${gradeLabel(section.grade_level)}`
-  await loadAssignedStudents()
+  setSectionDetailView('students')
+  await Promise.all([loadAssignedStudents(), loadAssignedSubjects()])
+}
+
+async function loadAssignedSubjects() {
+  if (!selectedSection) return
+  const printButton = byId('printSectionSubjectsBtn')
+  if (printButton) printButton.disabled = true
+  const tbody = byId('sectionSubjectsTableBody')
+  if (tbody) tbody.innerHTML = '<tr><td colspan="5"><div class="loader"><div class="spinner"></div></div></td></tr>'
+  byId('sectionSubjectsCount').textContent = 'Loading subjects...'
+
+  const [scheduleResult, subjectResult] = await Promise.all([
+    fetchAllPages((from, to) => supabase.from('schedules')
+      .select('*')
+      .eq('section_id', selectedSection.id)
+      .order('day', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE),
+    fetchAllPages((from, to) => supabase.from('subjects')
+      .select('id,code,name,grade_level,units')
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to), DATA_PAGE_SIZE),
+  ])
+
+  if (scheduleResult.error) {
+    assignedSubjects = []
+    sectionSubjectsError = scheduleResult.error.message || 'Unable to load schedules for this section.'
+    renderSectionSubjects()
+    showToast('Section subjects unavailable', sectionSubjectsError, 'error')
+    return
+  }
+  if (subjectResult.error) {
+    assignedSubjects = []
+    sectionSubjectsError = subjectResult.error.message || 'Unable to load subject details.'
+    renderSectionSubjects()
+    showToast('Subject details unavailable', sectionSubjectsError, 'error')
+    return
+  }
+
+  sectionSubjectsError = ''
+  const subjectsById = new Map((subjectResult.data || []).map(subject => [String(subject.id), subject]))
+  const assignedByKey = new Map()
+  for (const schedule of scheduleResult.data || []) {
+    const catalogSubject = schedule.subject_id ? subjectsById.get(String(schedule.subject_id)) : null
+    const name = catalogSubject?.name || catalogSubject?.code || schedule.subject || schedule.subject_name
+    if (!name && !schedule.subject_id) continue
+    const key = schedule.subject_id
+      ? `id:${schedule.subject_id}`
+      : `name:${String(name).trim().toLocaleLowerCase()}`
+    const existing = assignedByKey.get(key)
+    if (existing) {
+      existing.scheduleCount += 1
+      continue
+    }
+    assignedByKey.set(key, {
+      code: catalogSubject?.code || '',
+      name: name || `Subject ${schedule.subject_id}`,
+      grade_level: catalogSubject?.grade_level ?? selectedSection.grade_level,
+      units: catalogSubject?.units,
+      scheduleCount: 1,
+    })
+  }
+  assignedSubjects = [...assignedByKey.values()].sort((left, right) => left.name.localeCompare(right.name))
+  renderSectionSubjects()
+  if (printButton) printButton.disabled = false
+}
+
+function printSectionSubjects() {
+  if (!selectedSection || sectionSubjectsError) return
+  const rows = assignedSubjects.map(subject => [
+    subject.code,
+    subject.name,
+    gradeLabel(subject.grade_level),
+    subject.units,
+    subject.scheduleCount,
+  ])
+  printAccountList({
+    title: `Subjects — ${selectedSection.name || 'Section'}`,
+    columns: ['Subject Code', 'Subject Name', 'Grade Level', 'Units', 'Scheduled Classes'],
+    rows,
+    filters: [
+      `Section: ${selectedSection.name || 'Unnamed Section'}`,
+      `Grade: ${gradeLabel(selectedSection.grade_level)}`,
+      'Subjects: All subjects assigned through schedules',
+    ],
+  }).catch(error => {
+    console.error('Section subjects print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The section subjects list could not be prepared for printing.', 'error')
+  })
 }
 
 async function loadAssignedStudents() {
   if (!selectedSection) return
+  const printButton = byId('printSectionStudentsBtn')
+  if (printButton) printButton.disabled = true
   const tbody = byId('sectionStudentsTableBody')
   if (tbody) tbody.innerHTML = '<tr><td colspan="6"><div class="loader"><div class="spinner"></div></div></td></tr>'
 
-  const { data, error } = await supabase
+  const { data, error } = await fetchAllPages((from, to) => supabase
     .from('profiles')
     .select('id,name,email,student_id,grade_level,role,section_id,status')
     .eq('role', 'STUDENT')
     .or('status.is.null,status.neq.archived')
     .eq('section_id', selectedSection.id)
     .order('name', { ascending: true })
+    .order('id', { ascending: true })
+    .range(from, to), DATA_PAGE_SIZE)
 
   if (error) {
     assignedStudents = []
@@ -338,6 +528,32 @@ async function loadAssignedStudents() {
   assignedStudents = data || []
   byId('sectionDetailCount').textContent = `Students: ${assignedStudents.length}`
   renderAssignedStudents()
+  if (printButton) printButton.disabled = false
+}
+
+function printSectionStudents() {
+  if (!selectedSection) return
+  const query = (byId('sectionAssignedStudentSearch')?.value || '').trim()
+  const rows = filteredAssignedStudents().map(student => [
+    formatUserName(student.name) || '—',
+    student.student_id,
+    student.email,
+    gradeLabel(student.grade_level),
+    student.status || 'active',
+  ])
+  printAccountList({
+    title: `Students — ${selectedSection.name || 'Section'}`,
+    columns: ['Student Name', 'LRN Number', 'Email', 'Grade Level', 'Status'],
+    rows,
+    filters: [
+      `Section: ${selectedSection.name || 'Unnamed Section'}`,
+      `Grade: ${gradeLabel(selectedSection.grade_level)}`,
+      `Search: ${query || 'All students in this section'}`,
+    ],
+  }).catch(error => {
+    console.error('Section students print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The section student list could not be prepared for printing.', 'error')
+  })
 }
 
 async function openEligibleStudents() {
@@ -446,6 +662,9 @@ async function removeStudent(student) {
 }
 
 export function initSectionsSection() {
+  byId('printSectionsBtn')?.addEventListener('click', printSections)
+  byId('printSectionStudentsBtn')?.addEventListener('click', printSectionStudents)
+  byId('printSectionSubjectsBtn')?.addEventListener('click', printSectionSubjects)
   byId('addSectionBtn')?.addEventListener('click', () => openSectionForm())
   byId('sectionForm')?.addEventListener('submit', saveSection)
   byId('sectionSearch')?.addEventListener('input', () => {
@@ -461,6 +680,12 @@ export function initSectionsSection() {
     renderSections()
   })
   byId('sectionStudentSearch')?.addEventListener('input', renderEligibleStudents)
+  byId('sectionAssignedStudentSearch')?.addEventListener('input', renderAssignedStudents)
+  byId('sectionStudentsTab')?.addEventListener('click', () => setSectionDetailView('students'))
+  byId('sectionSubjectsTab')?.addEventListener('click', () => {
+    setSectionDetailView('subjects')
+    renderSectionSubjects()
+  })
   byId('backToSectionsBtn')?.addEventListener('click', () => {
     selectedSection = null
     byId('sectionStudentsPanel').classList.add('hidden')
@@ -477,7 +702,7 @@ export function initSectionsSection() {
     if (!section) return
 
     if (button.dataset.sectionAction === 'edit') openSectionForm(section)
-    if (button.dataset.sectionAction === 'manage') openSectionStudents(section)
+    if (button.dataset.sectionAction === 'manage') openSectionDetails(section)
     if (button.dataset.sectionAction === 'delete') deleteSection(section)
   })
 

@@ -99,6 +99,11 @@ serve(async req => {
        typeof profile.grade_level !== 'string' || !profile.grade_level.trim())) {
     return jsonResponse(400, { error: 'A valid LRN number (20 characters or fewer) and grade level are required.' })
   }
+  if (role === 'PARENT' &&
+      (typeof profile.parent_id !== 'string' || !profile.parent_id.trim() ||
+       profile.parent_id.trim().length > 20)) {
+    return jsonResponse(400, { error: 'A parent ID (20 characters or fewer) is required.' })
+  }
   if (role === 'PARENT' && profile.linked_student_id) {
     if (typeof profile.linked_student_id !== 'string') {
       return jsonResponse(400, { error: 'Select a valid linked student.' })
@@ -117,7 +122,7 @@ serve(async req => {
   const fieldsByRole: Record<string, string[]> = {
     STUDENT: ['student_id', 'gender', 'date_of_birth', 'grade_level', 'contact', 'address', 'guardian_email'],
     TEACHER: ['teacher_id', 'department', 'contact'],
-    PARENT: ['relation', 'contact', 'address', 'linked_student_id'],
+    PARENT: ['parent_id', 'relation', 'contact', 'address', 'linked_student_id'],
   }
   const profileFields: Record<string, unknown> = {
     name,
@@ -126,7 +131,11 @@ serve(async req => {
     status: 'active',
   }
   for (const field of fieldsByRole[role] || []) {
-    if (field in profile) profileFields[field] = profile[field] || null
+    if (field in profile) {
+      profileFields[field] = field === 'parent_id'
+        ? String(profile.parent_id).trim()
+        : profile[field] || null
+    }
   }
 
   const { data: authData, error: authError } = await adminClient.auth.admin.createUser({
@@ -152,6 +161,10 @@ serve(async req => {
         insertError.message.includes('profiles_student_student_id_unique')) {
       return jsonResponse(409, { error: 'That LRN number is already assigned to another student.' })
     }
+    if (role === 'PARENT' && insertError.code === '23505' &&
+        insertError.message.includes('profiles_parent_parent_id_unique')) {
+      return jsonResponse(409, { error: 'That parent ID is already assigned to another parent. Generate a new ID and try again.' })
+    }
     return jsonResponse(400, { error: insertError.message })
   }
 
@@ -169,7 +182,7 @@ serve(async req => {
       status: 'active',
       ...Object.fromEntries(
         Object.entries(profileFields).filter(([key]) =>
-          ['student_id', 'gender', 'date_of_birth', 'teacher_id', 'grade_level', 'section_id', 'department', 'relation', 'linked_student_id'].includes(key)
+          ['student_id', 'gender', 'date_of_birth', 'teacher_id', 'parent_id', 'grade_level', 'section_id', 'department', 'relation', 'linked_student_id'].includes(key)
         )
       ),
     },

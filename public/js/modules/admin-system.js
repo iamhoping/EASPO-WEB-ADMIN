@@ -54,6 +54,13 @@ function currentFilters() {
   }
 }
 
+function resetActivityFilters() {
+  for (const id of ['activityRecordSearch', 'activityUserFilter', 'activityActionFilter', 'activityStartDate', 'activityEndDate']) {
+    const input = document.getElementById(id)
+    if (input) input.value = ''
+  }
+}
+
 let activityPage = 1
 let settingsInitialized = false
 let eventHandlersInitialized = false
@@ -464,7 +471,10 @@ export function initAdminSystem() {
     })
     window.addEventListener('sectionChange', event => {
       const section = event.detail?.section
-      if (section === 'activityLogs') loadActivityLogs(1)
+      if (section === 'activityLogs') {
+        resetActivityFilters()
+        loadActivityLogs(1)
+      }
       if (section === 'systemMonitoring') loadSystemHealth()
       if (section === 'security') {
         loadSecurityEvents()

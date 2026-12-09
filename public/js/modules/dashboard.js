@@ -115,42 +115,37 @@ function renderGradeDistribution(rows) {
     counts.set(grade, (counts.get(grade) || 0) + 1)
   }
   const grades = [...counts.entries()].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
-  const tableBody = document.getElementById('dashboardGradeTableBody')
-  const tableWrap = document.getElementById('dashboardGradeTableWrap')
-  const emptyState = document.getElementById('dashboardGradeEmpty')
-  if (!tableBody || !tableWrap || !emptyState) return
-
-  tableBody.replaceChildren()
   if (!grades.length) {
-    tableWrap.classList.add('hidden')
-    emptyState.textContent = 'No student profile records are available.'
-    emptyState.classList.remove('hidden')
+    showChartMessage('dashboardGradeChart', 'No student profile records are available.')
     return
   }
 
-  tableWrap.classList.remove('hidden')
-  emptyState.classList.add('hidden')
-  for (const [grade, count] of grades) {
-    const row = document.createElement('tr')
-    const gradeCell = document.createElement('td')
-    const countCell = document.createElement('td')
-    gradeCell.textContent = grade
-    countCell.textContent = String(count)
-    row.append(gradeCell, countCell)
-    tableBody.append(row)
-  }
+  renderDashboardChart('dashboardGradeChart', 'bar', {
+    labels: grades.map(([grade]) => grade),
+    datasets: [{
+      label: 'Students',
+      data: grades.map(([, count]) => count),
+      backgroundColor: 'rgba(22, 163, 74, .72)',
+      borderColor: '#16a34a',
+      borderWidth: 1,
+      borderRadius: 5,
+      barThickness: 22
+    }]
+  }, {
+    indexAxis: 'y',
+    scales: {
+      x: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'Total students' } },
+      y: { grid: { display: false } }
+    },
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: context => `${context.parsed.x} students` } }
+    }
+  })
 }
 
 function showGradeMessage(message) {
-  const tableBody = document.getElementById('dashboardGradeTableBody')
-  const tableWrap = document.getElementById('dashboardGradeTableWrap')
-  const emptyState = document.getElementById('dashboardGradeEmpty')
-  if (tableBody) tableBody.replaceChildren()
-  tableWrap?.classList.add('hidden')
-  if (emptyState) {
-    emptyState.textContent = message
-    emptyState.classList.remove('hidden')
-  }
+  showChartMessage('dashboardGradeChart', message)
 }
 
 export async function loadDashboard() {

@@ -59,9 +59,11 @@ function ensureModal() {
             <span>Section</span>
             <select id="subjectStudentsSection" class="filter-select"><option value="">All Sections</option></select>
           </label>
-          <button class="btn btn-primary" type="button" id="addSubjectStudent">Add Student</button>
-          <button class="btn btn-secondary" type="button" id="exportSubjectStudents">Export CSV</button>
-          <button class="btn btn-secondary" type="button" id="printSubjectStudents">Print Student List</button>
+        </div>
+        <div class="subject-students-actions" role="group" aria-label="Subject student list actions">
+          <button class="btn btn-primary" type="button" id="addSubjectStudent">+ Add Student</button>
+          <button class="btn btn-secondary" type="button" id="exportSubjectStudents">⬇ Export CSV</button>
+          <button class="btn btn-secondary" type="button" id="printSubjectStudents">🖨 Print Student List</button>
         </div>
         <p class="subject-students-count" id="subjectStudentsCount" aria-live="polite"></p>
         <div id="subjectStudentsError" class="subject-students-error hidden" role="alert"></div>
@@ -162,9 +164,11 @@ function injectStyles() {
     .subject-students-info > div{padding:10px 12px;border:1px solid var(--border);border-radius:9px}
     .subject-students-info span,.subject-students-toolbar label span{display:block;color:var(--text3);font-size:.72rem}
     .subject-students-info strong{display:block;color:var(--text);font-size:.88rem;overflow-wrap:anywhere}
-    .subject-students-toolbar{display:grid;grid-template-columns:minmax(180px,2fr) repeat(2,minmax(130px,1fr)) auto auto auto;gap:10px;align-items:end}
-    .subject-students-toolbar label{display:block;color:var(--text2);font-size:.76rem;font-weight:700}
+    .subject-students-toolbar{display:grid;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));gap:14px;align-items:end}
+    .subject-students-toolbar label{display:block;min-width:0;color:var(--text2);font-size:.76rem;font-weight:700}
     .subject-students-toolbar .filter-select{width:100%;margin-top:5px}
+    .subject-students-actions{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:10px;margin:14px 0 16px}
+    .subject-students-actions .btn{min-height:38px;min-width:120px;justify-content:center}
     .subject-students-search{display:block;color:var(--text2);font-size:.76rem;font-weight:700}
     .subject-students-search span{display:block;color:var(--text3);font-size:.72rem}
     .subject-students-search .filter-select{width:100%;margin-top:5px}
@@ -179,18 +183,19 @@ function injectStyles() {
     .subject-students-print-root{display:none}
     @media(max-width:760px){
       .subject-students-info{grid-template-columns:repeat(2,minmax(0,1fr))}
-      .subject-students-toolbar{grid-template-columns:1fr 1fr}
+      .subject-students-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}
       .subject-students-toolbar label:first-child{grid-column:1/-1}
-      .subject-students-toolbar button{grid-column:span 1}
+      .subject-students-actions{justify-content:stretch}
+      .subject-students-actions .btn{flex:1 1 150px}
       .subject-students-assign{grid-template-columns:1fr}
       .subject-students-table-wrap{max-height:50vh}
     }
     @media print{
       @page{size:landscape;margin:12mm 12mm 18mm}
-      body *{visibility:hidden!important}
-      body>:not(#subjectStudentsPrintRoot):not(#reportPrintRoot){display:none!important}
-      #subjectStudentsPrintRoot{display:block!important;position:relative;width:100%;padding-bottom:10mm;background:#fff;color:#111827;font:10pt/1.4 Arial,sans-serif}
-      #subjectStudentsPrintRoot *{visibility:visible!important}
+      body[data-print-document="subject-students"] *{visibility:hidden!important}
+      body[data-print-document="subject-students"]>:not(#subjectStudentsPrintRoot){display:none!important}
+      body[data-print-document="subject-students"] #subjectStudentsPrintRoot{display:block!important;position:relative;width:100%;padding-bottom:10mm;background:#fff;color:#111827;font:10pt/1.4 Arial,sans-serif}
+      body[data-print-document="subject-students"] #subjectStudentsPrintRoot *{visibility:visible!important}
       .subject-students-print-header{display:flex;align-items:center;gap:18px;border-bottom:2px solid #1e3a5f;padding:0 0 12px;margin-bottom:18px}
       .subject-students-print-logo{width:72px;height:72px;object-fit:contain}
       .subject-students-print-school h1{font-size:17pt;margin:0 0 4px;color:#17365d}
@@ -218,8 +223,6 @@ function renderSubjectInfo() {
   byId('subjectStudentsInfo').innerHTML = `
     <div><span>Subject</span><strong>${escapeHtml(subject?.name || '—')}</strong></div>
     <div><span>Subject Code</span><strong>${escapeHtml(subject?.code || '—')}</strong></div>
-    <div><span>Grade Level</span><strong>${escapeHtml(gradeLabel(selectedGrade || subject?.grade_level))}</strong></div>
-    <div><span>Section</span><strong>${escapeHtml(section || (selectedSection ? `Section ${selectedSection}` : 'All assigned sections'))}</strong></div>
     <div><span>Units</span><strong>${escapeHtml(subject?.units ?? '—')}</strong></div>`
 }
 
@@ -676,8 +679,13 @@ async function printSubjectStudents() {
         <span>${escapeHtml(branding.name)} · Official Report</span>
         <span>Page <span class="subject-students-print-page"></span></span>
       </footer>`
+    document.body.dataset.printDocument = 'subject-students'
+    window.addEventListener('afterprint', () => {
+      if (document.body.dataset.printDocument === 'subject-students') delete document.body.dataset.printDocument
+    }, { once: true })
     window.print()
   } catch (error) {
+    if (document.body.dataset.printDocument === 'subject-students') delete document.body.dataset.printDocument
     showToast('Print not ready', error.message || 'The subject student list could not be prepared for printing.', 'error')
   }
 }

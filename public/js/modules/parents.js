@@ -4,12 +4,16 @@ import { showToast } from '../ui/toast.js'
 import { renderPagination } from '../ui/pagination.js';
 import { createAccount, setAccountStatus } from '../services/auth.js'
 import { formatUserName, initialsForUserName, isLastFirstName } from '../utils/name-format.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountList } from '../utils/account-list-print.js'
+import { initAccountPasswordToggles } from '../utils/account-password-toggle.js'
 
 let allParents  = []
 let allStudents = []   // for dropdowns
 let filtered    = []
 let currentPage = 1
 const PER_PAGE  = 10
+const DATA_PAGE_SIZE = 1000
 
 const AV_COLORS = ['av-blue','av-green','av-yellow','av-purple','av-red','av-orange']
 const initials  = initialsForUserName
@@ -53,28 +57,36 @@ function populateStudentDropdowns() {
 
 // ── Load ──────────────────────────────────────────────────────
 export async function loadParents() {
+  const printButton = document.getElementById('printParentsBtn')
+  if (printButton) printButton.disabled = true
   const tbody = document.getElementById('parentsTableBody')
-  if (tbody) tbody.innerHTML = `<tr><td colspan="8"><div class="loader">...</div></td></tr>`
+  if (tbody) tbody.innerHTML = `<tr><td colspan="9"><div class="loader">...</div></td></tr>`
 
   // Fix: Changed fetchStudents() to fetchParents() to match your definition
   await fetchParents() 
   populateStudentDropdowns()
 
-  const { data, error } = await supabase
+  const { data, error } = await fetchAllPages((from, to) => supabase
     .from('profiles')
     .select('*')
     .eq('role', 'PARENT') // This matches the role we set in submitAddParent
     .or('status.is.null,status.neq.archived')
     .order('name', { ascending: true })
+    .order('id', { ascending: true })
+    .range(from, to), DATA_PAGE_SIZE)
 
   if (error) {
     console.error('Fetch error:', error.message)
     allParents = []
+    showToast('Parents unavailable', error.message, 'error')
+    applyFilters()
+    return
   } else {
     allParents = data || []
   }
-  
+
   applyFilters()
+  if (printButton) printButton.disabled = false
 }
 
 // ── Filter ────────────────────────────────────────────────────
@@ -98,7 +110,7 @@ function render() {
   if (!tbody) return
 
   if (!total) {
-    tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">👨‍👩‍👧</div><div class="empty-title">No parents found</div><div class="empty-sub">Add a parent or guardian to get started.</div></div></td></tr>`
+    tbody.innerHTML = `<tr><td colspan="9"><div class="empty-state"><div class="empty-icon">👨‍👩‍👧</div><div class="empty-title">No parents found</div><div class="empty-sub">Add a parent or guardian to get started.</div></div></td></tr>`
     if(countEl) countEl.textContent = '0 parents'
     document.getElementById('parentsPagination').innerHTML = ''
     return
@@ -119,6 +131,7 @@ function render() {
     return `
     <tr>
       <td class="cb-cell"><input type="checkbox"/></td>
+      <td><code style="font-size:.78rem;color:var(--text3)">${escapeHtml(p.parent_id || '—')}</code></td>
       <td><div class="ent-row">
         <div class="av ${avColor(p.name)}">${initials(p.name)}</div>
         <div><div class="ent-name">${escapeHtml(formatUserName(p.name)||'—')}</div>
@@ -142,6 +155,38 @@ function render() {
   renderPages('parentsPagination', currentPage, pages, p => { currentPage=p; render() })
 }
 
+function printParents() {
+  const relationFilter = document.getElementById('relationFilter')
+  const filters = [
+    `Search: ${val('parentSearch') || 'All parents'}`,
+    `Relation: ${relationFilter?.selectedOptions?.[0]?.textContent.trim() || 'All relations'}`,
+  ]
+  const rows = filtered.map(parent => {
+    const linkedStudent = allStudents.find(student => student.id === parent.linked_student_id)
+    const linkedStudentLabel = linkedStudent
+      ? `${formatUserName(linkedStudent.name)}${linkedStudent.grade_level ? ` (Grade ${String(linkedStudent.grade_level).replace(/^grade\s*/i, '')})` : ''}`
+      : ''
+    return [
+      parent.parent_id,
+      formatUserName(parent.name) || 'Unnamed Parent',
+      parent.address,
+      parent.relation || 'Other',
+      parent.contact,
+      linkedStudentLabel,
+      parent.email,
+    ]
+  })
+  printAccountList({
+    title: 'Parent / Guardian Accounts',
+    columns: ['Parent ID', 'Name', 'Address', 'Relation', 'Contact', 'Linked Student', 'Email'],
+    rows,
+    filters,
+  }).catch(error => {
+    console.error('Parent print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The parent list could not be prepared for printing.', 'error')
+  })
+}
+
 // ── ID gen ────────────────────────────────────────────────────
 export function generateParentId() {
   const el = document.getElementById('parentId')
@@ -153,12 +198,18 @@ export async function submitAddParent() {
   const name       = val('parentName')
   const email      = val('parentEmail')
   const password   = val('parentPassword')
+  const passwordConfirm = val('parentPasswordConfirm')
+  const parent_id  = val('parentId')
   const relation   = val('parentRelation')
   const contact    = val('parentContact')
   const address    = val('parentAddress')
   const linked_student_id = val('parentLinkedStudent') || null
-  if (!name || !email || !password || !relation)
-    return showToast('Missing fields', 'Name, email, relation, and password are required.', 'warning')
+  if (!name || !email || !password || !parent_id || !relation)
+    return showToast('Missing fields', 'Name, email, password, parent ID, and relation are required.', 'warning')
+  if (!passwordConfirm)
+    return showToast('Missing confirmation', 'Confirm the parent password before creating the account.', 'warning')
+  if (password !== passwordConfirm)
+    return showToast('Passwords do not match', 'Enter the same password in both password fields.', 'warning')
   if (linked_student_id && !allStudents.some(student => String(student.id) === linked_student_id))
     return showToast('Invalid linked student', 'Select an active student from the list.', 'warning')
 
@@ -167,6 +218,7 @@ export async function submitAddParent() {
       name: formatUserName(name),
       email, 
       password,
+      parent_id,
       relation,
       contact: contact || null,
       address: address || null,
@@ -241,8 +293,8 @@ export async function submitEditParent() {
 // ── Export ────────────────────────────────────────────────────
 function exportCSV() {
   if(!allParents.length) return showToast('Empty','Nothing to export','warning')
-  const h = ['Name','Email','Parent ID','Relation','Contact','Address']
-  const r = allParents.map(p=>[formatUserName(p.name),p.email,p.parent_id,p.relation,p.contact,p.address].map(x=>`"${String(x||'').replace(/"/g,'""')}"`).join(','))
+  const h = ['Parent ID','Name','Email','Relation','Contact','Address']
+  const r = allParents.map(p=>[p.parent_id,formatUserName(p.name),p.email,p.relation,p.contact,p.address].map(x=>`"${String(x||'').replace(/"/g,'""')}"`).join(','))
   const a = Object.assign(document.createElement('a'),{
     href:URL.createObjectURL(new Blob([[h,...r].join('\n')],{type:'text/csv'})),download:'parents.csv'
   }); a.click()
@@ -253,6 +305,8 @@ export function getStudentsList() { return allStudents }
 
 // ── Init ──────────────────────────────────────────────────────
 export function initParentsSection() {
+  initAccountPasswordToggles()
+  document.getElementById('printParentsBtn')?.addEventListener('click', printParents)
   document.getElementById('addParentBtn')?.addEventListener('click',()=>{ openM('addParentModal'); generateParentId() })
   document.getElementById('parentSearch')?.addEventListener('input', applyFilters)
   document.getElementById('relationFilter')?.addEventListener('change', applyFilters)

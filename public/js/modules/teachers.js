@@ -4,12 +4,16 @@ import { showToast } from '../ui/toast.js'
 import { createAccount, setAccountStatus } from '../services/auth.js'
 import { renderPagination } from '../ui/pagination.js';
 import { formatUserName, initialsForUserName, isLastFirstName } from '../utils/name-format.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountList } from '../utils/account-list-print.js'
+import { initAccountPasswordToggles } from '../utils/account-password-toggle.js'
 
 let allTeachers = []
 let filtered    = []
 let assignedTeacherIds = new Set()
 let currentPage = 1
 const PER_PAGE  = 10
+const DATA_PAGE_SIZE = 1000
 
 const AV_COLORS = ['av-blue','av-green','av-yellow','av-purple','av-red','av-orange']
 const initials  = initialsForUserName
@@ -59,20 +63,25 @@ function teacherAssignmentStatus(teacher) {
 
 // ── Load ─────────────────────────────────────────────────────
 export async function loadTeachers() {
+  const printButton = document.getElementById('printTeachersBtn')
+  if (printButton) printButton.disabled = true
   const tbody = document.getElementById('teachersTableBody')
   if (tbody) tbody.innerHTML = `<tr><td colspan="6"><div class="loader"><div class="spinner"></div></div></td></tr>`
 
-  const { data, error } = await supabase
+  const { data, error } = await fetchAllPages((from, to) => supabase
     .from('profiles')
     .select('id,name,email,contact,teacher_id,department,status')
     .eq('role','TEACHER')
     .or('status.is.null,status.neq.archived')
     .order('name',{ascending:true})
+    .order('id',{ascending:true})
+    .range(from, to), DATA_PAGE_SIZE)
 
   if (error) { showToast('DB Error', error.message, 'error'); return }
   allTeachers = data || []
   await loadTeacherAssignments(allTeachers)
   applyFilters()
+  if (printButton) printButton.disabled = false
 }
 
 // ── Filter ────────────────────────────────────────────────────
@@ -121,11 +130,11 @@ function render() {
     return `
     <tr>
       <td class="cb-cell"><input type="checkbox"/></td>
+      <td><code style="font-size:.78rem;color:var(--text3)">${escapeHtml(t.teacher_id || '—')}</code></td>
       <td><div class="ent-row">
         <div class="av ${avColor(t.name)}">${initials(t.name)}</div>
         <div><div class="ent-name">${escapeHtml(formatUserName(t.name)||'—')}</div><div class="ent-sub">${escapeHtml(t.email||'—')}</div></div>
       </div></td>
-      <td><code style="font-size:.78rem;color:var(--text3)">${t.teacher_id||'—'}</code></td>
       <td>${t.contact||'—'}</td>
       <td><span class="pill ${pillCls}">${pillLbl}</span></td>
       <td><div class="row-acts">
@@ -142,6 +151,30 @@ function render() {
   renderPages('teachersPagination', currentPage, pages, p => { currentPage=p; render() })
 }
 
+function printTeachers() {
+  const statusFilter = document.getElementById('TeacherstatusFilter')
+  const filters = [
+    `Search: ${val('teacherSearch') || 'All teachers'}`,
+    `Assignment: ${statusFilter?.selectedOptions?.[0]?.textContent.trim() || 'All assignment statuses'}`,
+  ]
+  const rows = filtered.map(teacher => [
+    teacher.teacher_id,
+    formatUserName(teacher.name) || 'Unnamed Teacher',
+    teacher.email,
+    teacher.contact,
+    teacherAssignmentStatus(teacher) === 'assigned' ? 'Assigned' : 'Unassigned',
+  ])
+  printAccountList({
+    title: 'Teacher Accounts',
+    columns: ['Teacher ID', 'Name', 'Email', 'Contact', 'Assignment Status'],
+    rows,
+    filters,
+  }).catch(error => {
+    console.error('Teacher print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The teacher list could not be prepared for printing.', 'error')
+  })
+}
+
 // ── ID gen ────────────────────────────────────────────────────
 export function generateTeacherId() {
   const el = document.getElementById('teacherId')
@@ -153,12 +186,17 @@ export async function submitAddTeacher() {
   const name     = val('teacherName')
   const email    = val('teacherEmail')
   const password = val('teacherPassword')
+  const passwordConfirm = val('teacherPasswordConfirm')
   const tid      = val('teacherId')
   const dept     = val('teacherDept')
   const contact  = val('teacherContact')
 
   if (!name||!email||!password||!tid)
     return showToast('Missing fields','Fill all required fields','warning')
+  if (!passwordConfirm)
+    return showToast('Missing confirmation', 'Confirm the teacher password before creating the account.', 'warning')
+  if (password !== passwordConfirm)
+    return showToast('Passwords do not match', 'Enter the same password in both password fields.', 'warning')
   if (!isLastFirstName(name))
     return showToast('Name format required', 'Enter the teacher name as Last Name, First Name.', 'warning')
   try {
@@ -232,8 +270,8 @@ export async function submitEditTeacher() {
 // ── Export ────────────────────────────────────────────────────
 function exportCSV() {
   if(!allTeachers.length) return showToast('Empty','Nothing to export','warning')
-  const h = ['Name','Email','Teacher ID','Department','Contact']
-  const r = allTeachers.map(t=>[formatUserName(t.name),t.email,t.teacher_id,t.department,t.contact].map(x=>`"${String(x||'').replace(/"/g,'""')}"`).join(','))
+  const h = ['Teacher ID','Name','Email','Department','Contact']
+  const r = allTeachers.map(t=>[t.teacher_id,formatUserName(t.name),t.email,t.department,t.contact].map(x=>`"${String(x||'').replace(/"/g,'""')}"`).join(','))
   const a = Object.assign(document.createElement('a'),{
     href:URL.createObjectURL(new Blob([[h,...r].join('\n')],{type:'text/csv'})),download:'teachers.csv'
   }); a.click()
@@ -241,6 +279,8 @@ function exportCSV() {
 
 // ── Init ──────────────────────────────────────────────────────
 export function initTeachersSection() {
+  initAccountPasswordToggles()
+  document.getElementById('printTeachersBtn')?.addEventListener('click', printTeachers)
   // Listeners for buttons and inputs
   document.getElementById('addTeacherBtn')?.addEventListener('click',()=>{ openM('addTeacherModal'); generateTeacherId() })
   document.getElementById('teacherSearch')?.addEventListener('input', applyFilters)

@@ -1026,6 +1026,13 @@ body.login-page.light-mode {
   gap: 12px;
   flex-wrap: wrap;
 }
+
+.section-detail-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 22px 0;
+}
 .panel-body {
   padding: 20px 22px;
 }
@@ -1656,6 +1663,12 @@ tbody tr:last-child td { border-bottom: none; }
   font-size: .78rem;
   font-weight: 600;
 }
+.user-management-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .user-management-search input { width: min(320px, 52vw); }
 .user-management-table { min-width: 780px; }
 .user-management-username {
@@ -1739,6 +1752,7 @@ tbody tr:last-child td { border-bottom: none; }
 }
 .student-name-link:hover { text-decoration: underline; }
 .student-profile-body { display: grid; gap: 16px; max-height: 75vh; }
+.student-profile-modal-actions { display: flex; align-items: center; gap: 10px; }
 .student-profile-title { margin: 0; color: var(--text); font-size: 1.1rem; }
 .student-profile-section { display: grid; gap: 10px; min-width: 0; }
 .student-profile-section h3 { margin: 0; color: var(--text); font-size: .92rem; }
@@ -1881,6 +1895,9 @@ tbody tr:last-child td { border-bottom: none; }
 
 .input-row { display: flex; gap: 8px; }
 .input-row .form-input { flex: 1; }
+.password-input-control { display: flex; align-items: center; gap: 8px; }
+.password-input-control .form-input { flex: 1; min-width: 0; }
+.password-visibility-toggle { flex: none; }
 
 .form-hint { font-size: .73rem; color: var(--text3); margin-top: 2px; }
 
@@ -2823,6 +2840,240 @@ canvas {
   }
 }
 
+.user-management-print-root {
+  display: none;
+}
+
+.account-list-print-root {
+  display: none;
+}
+
+@media print {
+  @page userManagementLandscape {
+    size: landscape;
+    margin: 12mm 12mm 18mm;
+  }
+
+  @page accountListLandscape {
+    size: landscape;
+    margin: 12mm 12mm 18mm;
+  }
+
+  body[data-print-document="user-management"] * {
+    visibility: hidden !important;
+  }
+
+  body[data-print-document="user-management"] > :not(#userManagementPrintRoot) {
+    display: none !important;
+  }
+
+  body[data-print-document="user-management"] #userManagementPrintRoot {
+    display: block !important;
+    position: relative;
+    width: 100%;
+    padding-bottom: 10mm;
+    background: #fff;
+    color: #111827;
+    font: 10pt/1.4 Arial, sans-serif;
+    page: userManagementLandscape;
+  }
+
+  body[data-print-document="user-management"] #userManagementPrintRoot,
+  body[data-print-document="user-management"] #userManagementPrintRoot * {
+    visibility: visible !important;
+  }
+
+  body[data-print-document="account-list"] * {
+    visibility: hidden !important;
+  }
+
+  body[data-print-document="account-list"] > :not(#accountListPrintRoot) {
+    display: none !important;
+  }
+
+  body[data-print-document="account-list"] #accountListPrintRoot {
+    display: block !important;
+    position: relative;
+    width: 100%;
+    padding-bottom: 10mm;
+    background: #fff;
+    color: #111827;
+    font: 10pt/1.4 Arial, sans-serif;
+    page: accountListLandscape;
+  }
+
+  body[data-print-document="account-list"] #accountListPrintRoot,
+  body[data-print-document="account-list"] #accountListPrintRoot * {
+    visibility: visible !important;
+  }
+
+  .user-management-print-header,
+  .account-list-print-header {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    border-bottom: 2px solid #1e3a5f;
+    padding: 0 0 12px;
+    margin-bottom: 18px;
+  }
+
+  .user-management-print-logo,
+  .account-list-print-logo {
+    width: 72px;
+    height: 72px;
+    object-fit: contain;
+  }
+
+  .user-management-print-school h1,
+  .account-list-print-school h1 {
+    margin: 0 0 4px;
+    color: #17365d;
+    font-size: 17pt;
+  }
+
+  .user-management-print-school p,
+  .user-management-print-heading p,
+  .account-list-print-school p,
+  .account-list-print-heading p {
+    margin: 0;
+    color: #4b5563;
+    font-size: 9pt;
+  }
+
+  .user-management-print-heading,
+  .account-list-print-heading {
+    margin: 16px 0 20px;
+    text-align: center;
+  }
+
+  .user-management-print-heading h2,
+  .account-list-print-heading h2 {
+    margin: 0 0 4px;
+    font-size: 14pt;
+  }
+
+  .user-management-print-details,
+  .account-list-print-details {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 18px;
+    margin-top: 8px;
+  }
+
+  .user-management-print-content table,
+  .account-list-print-content table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+    font-size: 8.5pt;
+  }
+
+  .user-management-print-content thead,
+  .account-list-print-content thead {
+    display: table-header-group;
+  }
+
+  .user-management-print-content th,
+  .user-management-print-content td,
+  .account-list-print-content th,
+  .account-list-print-content td {
+    border: 1px solid #9ca3af;
+    padding: 5px 7px;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  .user-management-print-content th,
+  .account-list-print-content th {
+    background: #e8eef5 !important;
+    color: #111827;
+    font-weight: 700;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .user-management-print-content tr,
+  .account-list-print-content tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .user-management-print-footer,
+  .account-list-print-footer {
+    position: fixed;
+    right: 0;
+    bottom: -14mm;
+    left: 0;
+    display: flex;
+    justify-content: space-between;
+    border-top: 1px solid #9ca3af;
+    padding-top: 4px;
+    color: #4b5563;
+    font-size: 8pt;
+  }
+
+  .user-management-print-page::after,
+  .account-list-print-page::after {
+    content: counter(page);
+  }
+
+  .account-detail-print-content .student-profile-body {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .account-detail-print-content .student-profile-title {
+    color: #111827;
+    font-size: 15pt;
+  }
+
+  .account-detail-print-content .student-profile-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .account-detail-print-content .student-profile-field {
+    break-inside: avoid;
+    border-color: #cbd5e1;
+    border-radius: 4px;
+    padding: 7px 9px;
+  }
+
+  .account-detail-print-content .student-profile-field span {
+    color: #4b5563;
+  }
+
+  .account-detail-print-content .student-profile-field strong {
+    color: #111827;
+  }
+
+  .account-detail-print-content .student-profile-section {
+    break-inside: auto;
+  }
+
+  .account-detail-print-content .student-profile-section h3 {
+    break-after: avoid;
+    color: #17365d;
+    font-size: 10pt;
+  }
+
+  .account-detail-print-content .student-profile-section .table-wrap {
+    overflow: visible;
+  }
+
+  .account-detail-print-content .student-profile-section table {
+    width: 100%;
+    min-width: 0;
+    font-size: 7.5pt;
+  }
+
+  .account-detail-print-content .student-profile-notice {
+    color: #92400e;
+  }
+}
+
 /* Unified dashboard polish for Teacher, School Admin, and Web Admin. */
 .admin-layout {
   background:
@@ -3227,6 +3478,14 @@ tbody tr:hover {
   }
   .user-management-table td:first-child::before {
     display: none;
+  }
+  .user-management-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .user-management-row-actions > .ent-sub {
+    flex-basis: 100%;
+    text-align: right;
   }
   .table-footer {
     align-items: flex-start;
@@ -3773,13 +4032,8 @@ tbody tr:hover {
   height: auto;
 }
 
-#overviewSection .dashboard-grade-table {
-  min-width: 0;
-}
-
-#overviewSection .dashboard-grade-table th:last-child,
-#overviewSection .dashboard-grade-table td:last-child {
-  text-align: right;
+#overviewSection .dashboard-grade-chart-body {
+  min-height: 250px;
 }
 
 .dashboard-chart-empty {

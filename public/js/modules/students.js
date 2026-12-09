@@ -5,11 +5,16 @@ import { renderPagination } from '../ui/pagination.js';
 import { createAccount, setAccountStatus } from '../services/auth.js'
 import { formatUserName, isLastFirstName } from '../utils/name-format.js'
 import { formatScheduleTimeRange, formatTime12Hour } from '../utils/time-format.js'
+import { fetchAllPages } from '../utils/fetch-all-pages.js'
+import { printAccountDetails, printAccountList } from '../utils/account-list-print.js'
+import { initAccountPasswordToggles } from '../utils/account-password-toggle.js'
 
 let allStudents = []
 let filtered    = []
+let activeStudentProfile = null
 let currentPage = 1
 const PER_PAGE  = 10
+const DATA_PAGE_SIZE = 1000
 
 const val       = id => (document.getElementById(id)?.value||'').trim()
 const openM     = id => document.getElementById(id)?.classList.remove('hidden')
@@ -25,15 +30,19 @@ const csvValue = value => `"${String(value ?? '').replace(/"/g, '""')}"`
 
 // ── Load ────────────────────────────────────────────────────
 export async function loadStudents() {
+  const printButton = document.getElementById('printStudentsBtn')
+  if (printButton) printButton.disabled = true
   const tbody = document.getElementById('studentsTableBody')
   if (tbody) tbody.innerHTML = `<tr><td colspan="10"><div class="loader"><div class="spinner"></div></div></td></tr>`
 
-  const { data, error } = await supabase
+  const { data, error } = await fetchAllPages((from, to) => supabase
     .from('profiles')
     .select('id,name,email,contact,address,student_id,gender,date_of_birth,guardian_email,grade_level,section_id,status')
     .eq('role','STUDENT')
     .or('status.is.null,status.neq.archived')
     .order('name',{ascending:true})
+    .order('id',{ascending:true})
+    .range(from, to), DATA_PAGE_SIZE)
 
   if (error) {
     allStudents = []
@@ -44,6 +53,7 @@ export async function loadStudents() {
   allStudents = data || []
   await Promise.all([loadStudentSections(), loadLinkedGuardians()])
   applyFilters()
+  if (printButton) printButton.disabled = false
 }
 
 let allSections = []
@@ -162,6 +172,7 @@ export async function submitAddStudent() {
   const name         = val('studentName')
   const email        = val('studentEmail')
   const password     = val('studentPassword')
+  const passwordConfirm = val('studentPasswordConfirm')
   const student_id   = val('studentId')
   const gender       = val('studentGender')
   const date_of_birth = val('studentDateOfBirth')
@@ -172,6 +183,10 @@ export async function submitAddStudent() {
 
   if (!name||!email||!password||!student_id||!grade_level)
     return showToast('Missing fields','Fill all required fields','warning')
+  if (!passwordConfirm)
+    return showToast('Missing confirmation', 'Confirm the student password before creating the account.', 'warning')
+  if (password !== passwordConfirm)
+    return showToast('Passwords do not match', 'Enter the same password in both password fields.', 'warning')
   if (!isLastFirstName(name))
     return showToast('Name format required', 'Enter the student name as Last Name, First Name.', 'warning')
   if (student_id.length > 20)
@@ -266,10 +281,40 @@ export async function submitEditStudent() {
   loadStudents()
 }
 
+function printStudents() {
+  const selectedLabel = id => document.getElementById(id)?.selectedOptions?.[0]?.textContent.trim()
+  const filters = [
+    `Search: ${val('studentSearch') || 'All students'}`,
+    `Grade: ${selectedLabel('gradeFilter') || 'All grades'}`,
+    `Section: ${selectedLabel('studentSectionFilter') || 'All sections'}`,
+    `Status: ${selectedLabel('statusFilter') || 'All statuses'}`,
+  ]
+  const rows = filtered.map(student => [
+    student.student_id,
+    formatUserName(student.name) || 'Unnamed Student',
+    gradeLabel(student.grade_level),
+    sectionLabel(student, allSections),
+    student.gender,
+    student.address,
+    student.contact,
+    (guardiansByStudent.get(student.id) || []).map(parent => formatUserName(parent.name)).join('; ') || student.guardian_email,
+    (student.status || 'active').replace(/^./, character => character.toUpperCase()),
+  ])
+  printAccountList({
+    title: 'Student Accounts',
+    columns: ['LRN Number', 'Name', 'Grade Level', 'Section', 'Gender', 'Address', 'Contact Number', 'Parent/Guardian', 'Status'],
+    rows,
+    filters,
+  }).catch(error => {
+    console.error('Student print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The student list could not be prepared for printing.', 'error')
+  })
+}
+
 // ── Export ───────────────────────────────────────────────────
 function exportCSV() {
   if(!allStudents.length) return showToast('Empty','Nothing to export','warning')
-  const h = ['LRN Number','Student Name','Grade Level','Section','Gender','Address','Contact Number','Parent/Guardian','Status']
+  const h = ['LRN Number','Name','Grade Level','Section','Gender','Address','Contact Number','Parent/Guardian','Status']
   const r = allStudents.map(s=>[
     s.student_id,formatUserName(s.name),gradeLabel(s.grade_level),sectionLabel(s, allSections),s.gender,s.address,s.contact,
     (guardiansByStudent.get(s.id) || []).map(parent => formatUserName(parent.name)).join('; ') || s.guardian_email,
@@ -282,6 +327,9 @@ function exportCSV() {
 
 // ── Init ─────────────────────────────────────────────────────
 export function initStudentsSection() {
+  initAccountPasswordToggles()
+  document.getElementById('printStudentsBtn')?.addEventListener('click', printStudents)
+  document.getElementById('printStudentProfileBtn')?.addEventListener('click', printStudentProfile)
   document.getElementById('addStudentBtn')?.addEventListener('click',()=>openM('addStudentModal'))
   document.getElementById('studentSearch')?.addEventListener('input', applyFilters)
   document.getElementById('gradeFilter')?.addEventListener('change', applyFilters)
@@ -340,6 +388,9 @@ export async function openStudentProfile(studentId) {
   const modal = document.getElementById('studentProfileModal')
   const body = document.getElementById('studentProfileBody')
   if (!modal || !body) return
+  const printButton = document.getElementById('printStudentProfileBtn')
+  activeStudentProfile = null
+  if (printButton) printButton.disabled = true
   modal.classList.remove('hidden')
   body.innerHTML = '<div class="loader"><div class="spinner"></div></div>'
 
@@ -352,6 +403,7 @@ export async function openStudentProfile(studentId) {
     renderProfileError(studentError?.message || 'This student could not be found or is not available to your account.')
     return
   }
+  activeStudentProfile = student
 
   const [sectionsResult, attendanceResult, gradesResult, schedulesResult, backEnrollmentsResult, guardiansResult] = await Promise.allSettled([
     student.section_id
@@ -524,7 +576,7 @@ export async function openStudentProfile(studentId) {
   const backScheduleNotice = backScheduleErrors.length
     ? `<p class="student-profile-notice">Back-subject schedule details could not be fully loaded: ${escapeHtml(backScheduleErrors.join(' '))}</p>`
     : ''
-  const scheduleContent = `${backScheduleNotice}<div class="student-profile-fields">${profileField('Current Grade and Section', classInfo)}${profileField('Enrollment Status', student.status || 'active')}</div><div class="table-wrap"><table><thead><tr><th>Schedule Type</th><th>Subject / Enrolled Section</th><th>Day</th><th>Time</th><th>Room</th><th>Teacher</th></tr></thead><tbody>${classSchedules || '<tr><td colspan="6">No class schedules available.</td></tr>'}</tbody></table></div>`
+  const scheduleContent = `${backScheduleNotice}<div class="student-profile-fields">${profileField('Current Grade and Section', classInfo)}${profileField('Enrollment Status', student.status || 'active')}</div><div class="table-wrap"><table><thead><tr><th>Schedule Type</th><th>Subject / Section</th><th>Day</th><th>Time</th><th>Room</th><th>Teacher</th></tr></thead><tbody>${classSchedules || '<tr><td colspan="6">No class schedules available.</td></tr>'}</tbody></table></div>`
   const parentContent = (guardians || []).map(parent => `<div class="student-profile-fields">${profileField('Parent/Guardian Name', formatUserName(parent.name))}${profileField('Relationship', parent.relation)}${profileField('Contact Number', parent.contact)}${profileField('Email Address', parent.email)}</div>`).join('') ||
     (student.guardian_email ? profileField('Guardian Email', student.guardian_email) : '')
 
@@ -542,6 +594,22 @@ export async function openStudentProfile(studentId) {
       ? scheduleContent
       : `<p class="student-profile-empty">Class schedules could not be loaded: ${escapeHtml(schedulesResult.reason?.message || schedulesResult.value?.error?.message || 'Unknown error.')}</p>`)}
     ${profileSection('Parent/Guardian Information', parentContent, 'No linked parent/guardian details are recorded.')}`
+  if (printButton) printButton.disabled = false
+}
+
+function printStudentProfile() {
+  if (!activeStudentProfile) return
+  printAccountDetails({
+    title: 'Student Profile',
+    details: [
+     { label: 'Student', value: formatUserName(activeStudentProfile.name) },
+     { label: 'LRN Number', value: activeStudentProfile.student_id },
+    ],
+    content: document.getElementById('studentProfileBody'),
+  }).catch(error => {
+    console.error('Student profile print preparation failed:', error)
+    showToast('Print not ready', error.message || 'The student profile could not be prepared for printing.', 'error')
+  })
 }
 
 // ── Pagination util ───────────────────────────────────────────
