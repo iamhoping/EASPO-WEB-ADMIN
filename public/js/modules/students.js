@@ -326,7 +326,90 @@ function exportCSV() {
 }
 
 // ── Init ─────────────────────────────────────────────────────
+function integrateSectionAndSubjectManagement() {
+  const studentSection = document.getElementById('studentsSection')
+  if (!studentSection) return
+
+  const actionBar = document.getElementById('studentManagementActions')
+  for (const [sectionId, view] of [['sectionsSection', 'sections'], ['subjectsSection', 'subjects']]) {
+    const section = document.getElementById(sectionId)
+    const legacyHeader = section?.querySelector('.page-header')
+    const actions = legacyHeader?.querySelector('.page-header-actions')
+    if (actionBar && actions && !actions.dataset.studentManagementActions) {
+      actions.dataset.studentManagementActions = view
+      actionBar.appendChild(actions)
+      legacyHeader.remove()
+    }
+  }
+
+  let recordsView = document.getElementById('studentRecordsView')
+  if (!recordsView) {
+    recordsView = document.createElement('div')
+    recordsView.id = 'studentRecordsView'
+    const tabs = document.getElementById('studentManagementTabs')
+    let node = tabs?.nextElementSibling
+    while (node) {
+      const next = node.nextElementSibling
+      recordsView.appendChild(node)
+      node = next
+    }
+    tabs?.after(recordsView)
+  }
+
+  const sectionsSection = document.getElementById('sectionsSection')
+  const subjectsSection = document.getElementById('subjectsSection')
+
+  let sectionsView = document.getElementById('studentSectionsView')
+  if (!sectionsView) {
+    sectionsView = document.createElement('div')
+    sectionsView.id = 'studentSectionsView'
+    sectionsView.className = 'hidden'
+    if (sectionsSection) {
+      sectionsSection.classList.remove('hidden')
+      sectionsView.appendChild(sectionsSection)
+    }
+  }
+
+  let subjectsView = document.getElementById('studentSubjectsView')
+  if (!subjectsView) {
+    subjectsView = document.createElement('div')
+    subjectsView.id = 'studentSubjectsView'
+    subjectsView.className = 'hidden'
+    if (subjectsSection) {
+      subjectsSection.classList.remove('hidden')
+      subjectsView.appendChild(subjectsSection)
+    }
+  }
+
+  studentSection.append(sectionsView, subjectsView)
+  setStudentManagementView('students')
+}
+
+export function setStudentManagementView(view = 'students') {
+  const normalized = ['students', 'sections', 'subjects'].includes(view) ? view : 'students'
+  const views = {
+    students: document.getElementById('studentRecordsView'),
+    sections: document.getElementById('studentSectionsView'),
+    subjects: document.getElementById('studentSubjectsView'),
+  }
+  Object.entries(views).forEach(([key, element]) => element?.classList.toggle('hidden', key !== normalized))
+  document.querySelectorAll('[data-student-management-actions]').forEach(actions => {
+    actions.classList.toggle('hidden', actions.dataset.studentManagementActions !== normalized)
+  })
+  document.querySelectorAll('[data-student-management-view]').forEach(button => {
+    const active = button.dataset.studentManagementView === normalized
+    button.classList.toggle('btn-primary', active)
+    button.classList.toggle('btn-secondary', !active)
+    button.setAttribute('aria-selected', String(active))
+  })
+}
+
 export function initStudentsSection() {
+  integrateSectionAndSubjectManagement()
+  document.querySelectorAll('[data-student-management-view]').forEach(button => {
+    button.addEventListener('click', () => setStudentManagementView(button.dataset.studentManagementView))
+  })
+  window.setStudentManagementView = setStudentManagementView
   initAccountPasswordToggles()
   document.getElementById('printStudentsBtn')?.addEventListener('click', printStudents)
   document.getElementById('printStudentProfileBtn')?.addEventListener('click', printStudentProfile)

@@ -23,6 +23,7 @@ import { initCalendar } from './modules/calendar.js'
 import {
   initStudentsSection,
   loadStudents,
+  setStudentManagementView,
   submitAddStudent,
   openEditStudentModal,
   submitEditStudent,
@@ -131,8 +132,6 @@ const SECTIONS = {
   overview   : { id: 'overviewSection',   title: 'Admin Dashboard',       sub: 'Overview of your school system' },
   students   : { id: 'studentsSection',   title: 'Manage Students',       sub: 'Create, edit and manage student records' },
   teachers   : { id: 'teachersSection',   title: 'Manage Teachers',       sub: 'Manage faculty records and assignments' },
-  subjects   : { id: 'subjectsSection',   title: 'Subject Management',    sub: 'Create, edit and manage school subjects' },
-  sections   : { id: 'sectionsSection',   title: 'Section Management',    sub: 'Manage sections and student assignments' },
   parents    : { id: 'parentsSection',    title: 'Parents Management',    sub: 'Manage parent and guardian records' },
   archiveAccounts: { id: 'archiveAccountsSection', title: 'Archived Accounts', sub: 'Review and restore archived accounts' },
   schedules  : { id: 'schedulesSection',  title: 'Schedule Management',   sub: 'Create, review, and validate class schedules' },
@@ -318,7 +317,15 @@ function initMobileNavigation() {
 
 // ── Navigation ────────────────────────────────────────────────
 function setActiveSection(section) {
+  let studentManagementView = ''
+  if (section === 'subjects' || section === 'sections') {
+    studentManagementView = section
+    section = 'students'
+  }
   if (currentRole === 'SCHOOL_ADMIN' && WEB_ADMIN_SECTIONS.has(section)) return
+  if (section === 'students') {
+    setStudentManagementView(studentManagementView || 'students')
+  }
   if (!SECTIONS[section]) return
   if (section === activeSection) return
   activeSection = section

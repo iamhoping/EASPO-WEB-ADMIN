@@ -69,7 +69,7 @@ function ensureModal() {
         <div id="subjectStudentsError" class="subject-students-error hidden" role="alert"></div>
         <div class="table-wrap subject-students-table-wrap">
           <table class="data-table">
-            <thead><tr><th>LRN Number</th><th>Student Name</th><th>Grade Level</th><th>Assigned Section</th><th>Enrollment</th><th>Gender</th></tr></thead>
+            <thead><tr><th>LRN Number</th><th>Student Name</th><th>Grade Level</th><th>Assigned Section</th><th>Enrollment</th><th>Gender</th><th>Actions</th></tr></thead>
             <tbody id="subjectStudentsTableBody"></tbody>
           </table>
         </div>
@@ -90,6 +90,10 @@ function ensureModal() {
   byId('subjectStudentsSearch').addEventListener('input', renderStudents)
   byId('subjectStudentsGrade').addEventListener('change', renderStudents)
   byId('subjectStudentsSection').addEventListener('change', renderStudents)
+  byId('subjectStudentsTableBody').addEventListener('click', event => {
+    const button = event.target.closest('[data-remove-back-enrollment]')
+    if (button) removeBackSubjectStudent(button.dataset.studentId, button.dataset.sectionId, button)
+  })
   byId('addSubjectStudent').addEventListener('click', openAddStudentModal)
   byId('exportSubjectStudents').addEventListener('click', exportSubjectStudents)
   byId('printSubjectStudents').addEventListener('click', printSubjectStudents)
@@ -269,11 +273,11 @@ function renderStudents() {
   renderSubjectInfo()
 
   if (!total) {
-    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-title">0 Students</div><div class="empty-sub">No active students are assigned to this subject through its scheduled sections or back-subject enrollments.</div></div></td></tr>'
+    tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-title">0 Students</div><div class="empty-sub">No active students are assigned to this subject through its scheduled sections or back-subject enrollments.</div></div></td></tr>'
     return
   }
   if (!filtered.length) {
-    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-title">No matching students</div><div class="empty-sub">Adjust your search or filters.</div></div></td></tr>'
+    tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-title">No matching students</div><div class="empty-sub">Adjust your search or filters.</div></div></td></tr>'
     return
   }
 
@@ -285,6 +289,9 @@ function renderStudents() {
       <td>${escapeHtml(sectionNames.get(String(student.assignedSectionId)) || '—')}</td>
       <td>${escapeHtml(student.enrollmentType === 'back' ? 'Back subject' : 'Regular')}</td>
       <td>${escapeHtml(student.gender || '—')}</td>
+      <td>${student.enrollmentType === 'back' && canManageBackSubjects
+        ? `<button class="btn btn-secondary btn-sm" type="button" data-remove-back-enrollment data-student-id="${escapeAttr(student.id)}" data-section-id="${escapeAttr(student.assignedSectionId)}" aria-label="Remove ${escapeAttr(formatUserName(student.name) || 'student')} from this subject">Remove</button>`
+        : '—'}</td>
     </tr>
   `).join('')
 }
@@ -341,7 +348,7 @@ async function loadAssignedStudents() {
   errorBox.classList.add('hidden')
   errorBox.textContent = ''
   byId('subjectStudentsCount').textContent = 'Loading assigned students…'
-  tbody.innerHTML = '<tr><td colspan="6"><div class="loader"><div class="spinner"></div></div></td></tr>'
+  tbody.innerHTML = '<tr><td colspan="7"><div class="loader"><div class="spinner"></div></div></td></tr>'
 
   try {
     const { data: schedules, error: scheduleError } = await supabase
@@ -430,10 +437,46 @@ async function loadAssignedStudents() {
     if (id !== requestId) return
     assignedStudents = []
     byId('subjectStudentsCount').textContent = 'Student count unavailable'
-    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><div class="empty-title">Could not load assigned students</div><div class="empty-sub">See the error above, then retry or contact an administrator.</div></div></td></tr>'
+    tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><div class="empty-title">Could not load assigned students</div><div class="empty-sub">See the error above, then retry or contact an administrator.</div></div></td></tr>'
     errorBox.textContent = `Assigned students could not be loaded: ${error.message || 'Unknown error.'}`
     errorBox.classList.remove('hidden')
     showToast('Subject students unavailable', error.message || 'Unable to load assigned students.', 'error')
+  }
+}
+
+async function removeBackSubjectStudent(studentId, sectionId, button) {
+  const student = assignedStudents.find(item =>
+    String(item.id) === String(studentId) &&
+    String(item.assignedSectionId) === String(sectionId) &&
+    item.enrollmentType === 'back'
+  )
+  if (!canManageBackSubjects || !activeSubject?.id || !student || button.disabled) return
+  const name = formatUserName(student.name) || 'this student'
+  if (!window.confirm(`Remove ${name} from this back subject? Their student profile and section assignment will not be changed.`)) return
+
+  button.disabled = true
+  button.textContent = 'Removing…'
+  try {
+    const { data, error } = await supabase.from('student_back_subject_enrollments')
+      .delete()
+      .eq('student_id', student.id)
+      .eq('subject_id', activeSubject.id)
+      .eq('section_id', sectionId)
+      .select('student_id')
+      .maybeSingle()
+    if (error) throw error
+    if (!data) {
+      showToast('Enrollment not found', 'This student may already have been removed from the subject.', 'warning')
+      await loadAssignedStudents()
+      return
+    }
+
+    showToast('Student removed', `${name} was removed from this back subject.`, 'success')
+    await loadAssignedStudents()
+  } catch (error) {
+    showToast('Student not removed', error.message || 'Could not remove this student from the subject.', 'error')
+    button.disabled = false
+    button.textContent = 'Remove'
   }
 }
 
